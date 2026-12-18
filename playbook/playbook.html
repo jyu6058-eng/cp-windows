@@ -1,0 +1,702 @@
+<title>CyberPatriot Windows Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a field manual. Narrow reading column, sticky section nav, category blocks keyed to official point counts. */
+:root{
+  --bg:#f3f5f6; --surface:#ffffff; --ink:#15202b; --muted:#56636f; --line:#d5dce1;
+  --accent:#0b5c7a; --accent-soft:#e1eff5; --code-bg:#eef2f4;
+  --bad:#b3261e; --bad-soft:#fbe9e7; --warn:#8a5a00; --warn-soft:#fdf3dc; --ok:#1d6b3a; --ok-soft:#e3f3e8;
+  --f-head:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1519; --surface:#172026; --ink:#e3e9ed; --muted:#9aa8b2; --line:#2a363e;
+  --accent:#5fb7d6; --accent-soft:#16313c; --code-bg:#1d2930;
+  --bad:#ff8a80; --bad-soft:#3a1d1b; --warn:#f2c46b; --warn-soft:#352b14; --ok:#7fd29a; --ok-soft:#163323; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1519; --surface:#172026; --ink:#e3e9ed; --muted:#9aa8b2; --line:#2a363e;
+  --accent:#5fb7d6; --accent-soft:#16313c; --code-bg:#1d2930;
+  --bad:#ff8a80; --bad-soft:#3a1d1b; --warn:#f2c46b; --warn-soft:#352b14; --ok:#7fd29a; --ok-soft:#163323; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.55}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--surface)}
+.wrap{max-width:980px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header.top{padding-block:28px 18px}
+h1,h2,h3{font-family:var(--f-head);text-wrap:balance;line-height:1.15;margin:0}
+h1{font-size:2.1rem;font-weight:700;letter-spacing:-.01em}
+h2{font-size:1.55rem;font-weight:700;margin-bottom:.4rem}
+h3{font-size:1.12rem;font-weight:600}
+p{margin:.4rem 0;max-width:68ch}
+.lede{color:var(--muted);max-width:70ch}
+a{color:var(--accent)}
+code,pre,.mono{font-family:var(--f-mono);font-size:.86em}
+code{background:var(--code-bg);padding:.08em .35em;border-radius:3px;overflow-wrap:anywhere}
+nav.sec{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--surface);border-block:1px solid var(--line)}
+nav.sec .wrap{display:flex;gap:4px;overflow-x:auto;padding-block:6px;scrollbar-width:thin}
+nav.sec a{flex:none;text-decoration:none;color:var(--ink);font-family:var(--f-head);font-weight:600;font-size:.95rem;padding:6px 10px;border-radius:4px}
+nav.sec a:hover,nav.sec a:focus-visible{background:var(--accent-soft);outline:none}
+section{padding-block:30px 6px}
+.meter{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.bar{flex:1 1 220px;height:10px;background:var(--line);border-radius:5px;overflow:hidden}
+.bar>i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.meter .count{font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-size:.9rem}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:4px;padding:5px 10px}
+button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn-quiet{font-size:.85rem;padding:3px 8px}
+
+/* game plan */
+ol.plan{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:10px;counter-reset:step}
+ol.plan li{counter-increment:step;display:grid;grid-template-columns:5.2rem 1fr;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+ol.plan li>.t{font-family:var(--f-mono);font-size:.82rem;color:var(--muted);font-variant-numeric:tabular-nums}
+ol.plan li>.t::before{content:"Step " counter(step);display:block;font-family:var(--f-head);font-weight:700;font-size:1rem;color:var(--accent)}
+ol.plan li div{min-width:0}
+
+/* checklist */
+.cat{margin-top:22px;border-top:2px solid var(--ink);padding-top:10px}
+.cat-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.pts{font-family:var(--f-mono);font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.pts b{color:var(--ink);font-weight:600}
+.cat .desc{color:var(--muted);font-size:.9rem;margin:.2rem 0 .5rem}
+ul.items{list-style:none;margin:0;padding:0}
+ul.items li{display:grid;grid-template-columns:22px 1fr;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+ul.items li:last-child{border-bottom:0}
+ul.items input{width:18px;height:18px;margin-top:3px;accent-color:var(--accent)}
+ul.items .body{min-width:0}
+ul.items .ttl{font-weight:600}
+ul.items li.done .ttl{text-decoration:line-through;color:var(--muted)}
+ul.items .why{color:var(--muted);font-size:.9rem;margin:.15rem 0}
+ul.items pre{margin:.35rem 0 0;background:var(--code-bg);padding:7px 9px;border-radius:4px;overflow-x:auto;white-space:pre}
+.tag{display:inline-block;font-family:var(--f-mono);font-size:.7rem;letter-spacing:.04em;text-transform:uppercase;padding:1px 6px;border-radius:3px;margin-left:6px;vertical-align:2px;border:1px solid currentColor}
+.tag.audit{color:var(--accent)} .tag.harden{color:var(--ok)} .tag.users{color:var(--warn)} .tag.manual{color:var(--muted)} .tag.dc{color:var(--bad)}
+
+/* scripts */
+.scripts{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px;margin-top:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.card h3{font-family:var(--f-mono);font-size:1rem}
+.card ul{margin:0;padding-left:1.1rem;font-size:.9rem}
+.cmd{display:flex;gap:6px;align-items:stretch}
+.cmd code{flex:1;display:block;padding:6px 8px;white-space:pre;overflow-x:auto;min-width:0}
+.viewer{margin-top:16px;background:var(--surface);border:1px solid var(--line);border-radius:6px}
+.viewer .vh{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)}
+.viewer pre{margin:0;max-height:480px;overflow:auto;padding:12px;font-size:.78rem;line-height:1.45;background:var(--code-bg);white-space:pre}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}
+.tabs button[aria-pressed="true"]{background:var(--accent);color:var(--surface);border-color:var(--accent)}
+
+/* tables */
+.tbl{overflow-x:auto;margin-top:10px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:.88rem}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:var(--f-head);font-weight:600;background:var(--code-bg);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.n{font-family:var(--f-mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+th.n{text-align:right}
+.sub{display:block;color:var(--muted);font-size:.8rem;font-weight:400}
+table.results td:first-child{min-width:150px}
+table.wide td:not(:first-child){min-width:230px}
+#tested h3{margin-top:24px}
+.pen td{background:var(--bad-soft)}
+.chip{display:inline-block;font-family:var(--f-mono);font-size:.72rem;padding:1px 6px;border-radius:3px;background:var(--code-bg);white-space:nowrap}
+.sev-h{color:var(--bad);font-weight:600} .sev-m{color:var(--warn);font-weight:600} .sev-l{color:var(--muted);font-weight:600}
+.note{background:var(--warn-soft);border-left:3px solid var(--warn);padding:10px 12px;border-radius:0 4px 4px 0;margin-top:12px;font-size:.92rem}
+.note.info{background:var(--accent-soft);border-left-color:var(--accent)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+footer{padding-block:30px 40px;color:var(--muted);font-size:.85rem}
+.confirm{display:inline-flex;gap:6px;align-items:center;font-size:.85rem}
+@media (max-width:560px){ol.plan li{grid-template-columns:1fr}h1{font-size:1.7rem}}
+@media (prefers-reduced-motion:reduce){.bar>i{transition:none}}
+</style>
+
+<header class="top">
+  <div class="wrap">
+    <h1>CyberPatriot Windows Playbook</h1>
+    <p class="lede">A checklist and three PowerShell scripts for the State Round and later. The categories and point counts come from the official CP-XIV State Platinum sheet. Your team's repo and the guide <i>Windows Security from the Ground Up</i> supplied the settings and backdoor checks, and a real CP-XVI Semifinal Server 2022 scoring file shows what actually gets scored.</p>
+    <div class="meter" aria-live="polite">
+      <div class="bar" aria-hidden="true"><i id="barFill"></i></div>
+      <span class="count" id="countText">0 / 0 checked</span>
+      <span id="resetZone"><button class="btn-quiet" id="resetBtn" type="button">Reset checklist</button></span>
+    </div>
+  </div>
+</header>
+
+<nav class="sec" aria-label="Sections"><div class="wrap">
+  <a href="#plan">Game plan</a><a href="#checklist">Checklist</a><a href="#scripts">Scripts</a><a href="#tested">Image tests</a><a href="#scored">What gets scored</a><a href="#review">Repo script review</a><a href="#guide">Guide notes</a><a href="#practice">Practice plan</a><a href="#beyond">Beyond CyberPatriot</a>
+</div></nav>
+
+<main class="wrap">
+
+<section id="plan">
+  <h2>Game plan for one Windows image</h2>
+  <p class="lede">The order matters. The first two steps protect points you can't get back, the middle steps are the fast wins, and the last steps are where state-level teams pull ahead. Think of the image as a break-in you're cleaning up: someone got in, left ways back in, and broke company policy. Your job is to find what they did, undo it, then harden.</p>
+  <ol class="plan">
+    <li><span class="t">0–10 min</span><div><b>Read the whole README.</b> Copy out the authorized admins and users, the critical services and required software, and any "do not" rules. Paste the user lists into <code>users.txt</code> for Users.ps1.</div></li>
+    <li><span class="t">10–30 min</span><div><b>Answer the Forensics Questions.</b> Do this before any cleanup, because deleting files or users can destroy the answer. Each one is worth about 5 points.</div></li>
+    <li><span class="t">~5 min</span><div><b>Run <code>Audit.ps1</code>.</b> It's read-only. Keep the report open, since it's your to-do list for the rest of the round. If PowerShell, Task Manager or regedit won't open, or the script won't start, fix that first: see the BROKEN TOOLS part of the report and the "Broken tools" checklist item.</div></li>
+    <li><span class="t">~10 min</span><div><b>Run <code>Users.ps1 -ListFile users.txt</code></b> and read the dry run. Then run it again with <code>-Apply</code>, answering y/N to each change. Check the score.</div></li>
+    <li><span class="t">~5 min</span><div><b>Run <code>Harden.ps1 -DryRun</code>, then <code>Harden.ps1</code>.</b> This covers account policy, local policy, firewall, Defender and updates. Check the score. If it went down, the backup folder on the Desktop lets you undo. It turns the firewall on, so check that each README service still answers.</div></li>
+    <li><span class="t">~5 min</span><div><b>Reboot, check the score again, then run <code>Harden.ps1</code> once more.</b> On PPTH the firewall fix scored, then a planted script turned it off again at boot. A point that disappears after a reboot means persistence is still on the machine: find it before moving on.</div></li>
+    <li><span class="t">early</span><div><b>Start Windows Update and the app updates now.</b> They take a long time, so let them run while you work on everything else.</div></li>
+    <li><span class="t">bulk of time</span><div><b>Work through the audit report by category.</b> Remove unwanted software and prohibited files, decide on each service, and remove malware and its persistence. After every few changes, check the score report. To find what no list covers, compare with a clean Windows of the same version (see "Baseline" under Malware).</div></li>
+    <li><span class="t">bulk of time</span><div><b>Application Security.</b> This is the biggest category: 6–7 of the points on each image. Harden the settings of each critical service the README names (DNS, IIS, FTP, SMB shares, RDP, browsers). No script can do this blindly. After changing a service's configuration, restart it and check it still works.</div></li>
+    <li><span class="t">last 30 min</span><div><b>Sweep for what's left.</b> Compare "found X of Y" per category against the official counts, and spend your remaining time on the categories that are still short.</div></li>
+  </ol>
+  <div class="note">After any change, if the score drops, undo the last thing you did. Penalties in the real file below are 3–5 points each, about the same as a vulnerability, so one broken service wipes out a fix.</div>
+  <div class="note info"><b>Never touch the scoring engine.</b> Community images run aeacus (<code>C:\aeacus</code>, the <b>CSSClient</b> service, <code>phocus.exe</code>); the official image runs the CyberPatriot client. To a scanner they look like malware: unsigned, odd folder, a service, scheduled tasks. Audit.ps1 labels them "scoring engine: leave it alone". Deleting them ends your scoring.</div>
+</section>
+
+<section id="checklist">
+  <h2>Checklist by scoring category</h2>
+  <p class="lede">Point counts are from the official <b>CP-XIV State Round Platinum</b> sheet: <span class="mono">W10</span> = Windows 10, <span class="mono">S19</span> = Server 2019. Counts change every year, but the weighting stays similar. Tags show what covers each item:
+    <span class="tag audit">Audit</span> finds it,
+    <span class="tag harden">Harden</span> fixes it,
+    <span class="tag users">Users</span> fixes it with your y/N,
+    <span class="tag manual">Manual</span> needs you,
+    <span class="tag dc">DC</span> means domain controllers only.</p>
+  <p class="lede" style="font-size:.85rem">Your ticks are saved in this browser only.</p>
+  <div id="cats"></div>
+</section>
+
+<section id="scripts">
+  <h2>The scripts</h2>
+  <p class="lede">These are the <b>Windows Server 2022</b> versions: built and tested for Server 2022 domain controllers and member servers, in the Windows PowerShell 5.1 that ships with it. They also run on Server 2016, 2019 and 2025 (with a note), and they stop on Windows 10/11 unless you add <code>-Force</code>. For a Windows 10/11 image, use the earlier general versions (<a href="https://github.com/jyu6058-eng/cyberpatriot-script-tests/tree/68899c8/scripts">repo history, commit 68899c8</a>). Open PowerShell <b>as administrator</b>, <code>cd</code> to the folder, and run this line first:</p>
+  <div class="cmd"><code>Set-ExecutionPolicy -Scope Process Bypass -Force</code><button type="button" class="copy" data-copy="Set-ExecutionPolicy -Scope Process Bypass -Force">Copy</button></div>
+  <div class="scripts">
+    <div class="card">
+      <h3>Audit.ps1</h3>
+      <p>Read-only scan across every category. Prints <b>[!]</b> for likely vulnerabilities and <b>[?]</b> for README decisions, and saves a report to the Desktop.</p>
+      <ul><li>Server roles at the top, to match against the README's critical services</li><li>Broken tools first: blocked programs, Task Manager, regedit or cmd disabled, a forced script policy, PATH, PATHEXT and ComSpec tampering, file-association hijacks</li><li>Users, groups, hidden <code>$</code> users, AD flags, AD object permissions, GPO edit rights</li><li>DC: admins hidden by primary group, SID history, delegation (unconstrained, protocol transition, resource-based), DES-only keys, Kerberoastable admins, trusts, Recycle Bin</li><li>DC: Group Policy Preference passwords (decrypted), passwords in SYSVOL scripts, a disabled or unlinked Default Domain Policy, DSRM logon, AD Certificate Services templates (ESC1, ESC4, ESC6), SYSVOL permissions</li><li>Password, lockout, user rights, audit policy, security options, and every configured Group Policy setting (Registry.pol)</li><li>Defender (including the Server feature being uninstalled): ASR rules, cloud protection, exploit protection, DEP, IE Enhanced Security Configuration</li><li>Backdoors: sticky keys, IFEO, Winlogon, Run keys, tasks (including hidden ones), WMI, BITS, portproxy, PowerShell profiles, live shells, unsigned running programs, LSA packages, netsh helpers, time providers, print monitors, AppCertDlls</li><li>Hidden and locked services, services Users can reconfigure, service failure commands, odd service paths, listening ports, shares, hosts file</li><li>Shadow copies, copied ntds.dit or registry hives, lsass dumps</li><li>Hacking tools, media, archives, alternate data streams, hidden folders, web shells, phpinfo</li><li>Permissions, OpenSSH keys, IIS sites (web.config debug, Write+Script handlers, WebDAV, Basic auth, native modules), FTP (write rules, isolation, SSL), DNS (query block list, forwarders), DHCP, Chrome and Firefox settings</li><li>Auto-logon passwords, WinRM, shares writable by Users</li></ul>
+      <div class="cmd"><code>.\Audit.ps1</code><button type="button" class="copy" data-copy=".\Audit.ps1">Copy</button></div>
+      <div class="cmd"><code>.\Audit.ps1 -Quick</code><button type="button" class="copy" data-copy=".\Audit.ps1 -Quick">Copy</button></div>
+      <p style="font-size:.85rem;color:var(--muted);margin:0"><code>-Quick</code> skips the slow disk-wide file searches. Use it for re-checks after each fix.</p>
+    </div>
+    <div class="card">
+      <h3>Harden.ps1</h3>
+      <p>Applies policy settings that are scored and very rarely break a required service. It backs up first.</p>
+      <ul><li>Password, lockout and Kerberos policy (on a DC it edits the Default Domain Policy, then makes sure that GPO is enabled and linked) and dangerous user rights</li><li>Full audit policy, security options, UAC, LSA protection, and CIS Server 2022 values (CredSSP, early-launch drivers, Spooler RPC privacy, local-account UAC remote restrictions, event log sizes)</li><li>Group Policy files that would undo its changes: it rewrites the local policy (gpedit's Registry.pol) and, on a DC, each GPO's Registry.pol and security template so they agree</li><li>Sticky keys: removes IFEO debuggers on sign-in-screen and admin tools, restores a replaced sethc.exe or utilman.exe (sfc, or a clean signed copy when sfc has none); unregisters unsigned netsh helper DLLs</li><li>PrintNightmare Point and Print, LLMNR off, PowerShell script block and module logging, and planted "safe by default" values (Guest-only sharing, SafeDllSearchMode, anonymous shares and pipes)</li><li>Firewall on, including a firewall service that a planted dependency keeps from starting; inbound default Block</li><li>Defender back on (reinstalls the Server feature if it was removed), 13 ASR rules, cloud protection; removes extension, whole-drive and unsigned single-program exclusions. If Defender was off by policy and isn't fully back yet, it tells you to reboot and run Harden again</li><li>SMB1 off, SMB signing and encryption</li><li>Secure RDP settings (NLA, TLS, secure RPC, no drive redirection, always prompt). It never turns RDP on or off</li><li>IIS: directory browsing off, custom error pages, logging</li><li>Chrome and Edge safety policies</li><li>Removes a stored auto-logon password; WinRM Basic auth off</li><li>Turns critical services back on if they were disabled</li><li>Windows Update policy; removes PowerShell 2.0, Telnet and TFTP</li><li>Boot options: debug and test-signing off</li><li>DNS (any DNS server): zone transfers, secure updates, cache pollution protection, global query block list, SIGRed</li><li>DC: LDAP signing and channel binding, no Zerologon allow-list, SYSVOL/NETLOGON shared as Everyone Read, AD account flags (pre-auth, reversible encryption, DES, delegation, admins not delegable), dsHeuristics anonymous LDAP, machine account quota 0, Everyone/Anonymous out of Pre-Windows 2000, AD Recycle Bin, default GPOs enabled, linked and not filtered out, and it checks after gpupdate that the domain password policy really took effect</li><li>Disables Remote Registry, SSDP, UPnP host, Simple TCP/IP, and the Print Spooler on a DC with no shared printer (<code>-KeepServices</code> skips this)</li><li><code>-ExploitProtection</code> (opt-in): DEP OptOut, CFG, SEHOP, ASLR</li></ul>
+      <p style="font-size:.85rem;color:var(--muted)">It never deletes users or adds block rules, and the only services it disables are the short list above. It does turn the firewall on with inbound Block, so check the README's services afterwards.</p>
+      <div class="cmd"><code>.\Harden.ps1 -DryRun</code><button type="button" class="copy" data-copy=".\Harden.ps1 -DryRun">Copy</button></div>
+      <div class="cmd"><code>.\Harden.ps1</code><button type="button" class="copy" data-copy=".\Harden.ps1">Copy</button></div>
+    </div>
+    <div class="card">
+      <h3>Users.ps1</h3>
+      <p>Compares accounts with the README lists. Paste the lists with the README's own headers ("Authorized Administrators:"), or use <code>[admins]</code> / <code>[users]</code>. Dry run by default. With <code>-Apply</code> it asks y/N before each delete, demotion, promotion or creation.</p>
+      <ul><li>Local accounts (member server) or Active Directory (DC), detected automatically</li><li>On a DC it also finds admins hidden through their primary group, and can remove them</li><li>Never touches you, Administrator, Guest or krbtgt</li><li><code>-ResetPasswords</code> saves the new passwords to the Desktop so nobody gets locked out</li></ul>
+      <pre class="mono" style="margin:0;background:var(--code-bg);padding:8px;border-radius:4px;overflow-x:auto">Authorized Administrators:
+jsmith (you)
+    password: Hunter2!
+mlee
+Authorized Users:
+akim</pre>
+      <div class="cmd"><code>.\Users.ps1 -ListFile .\users.txt</code><button type="button" class="copy" data-copy=".\Users.ps1 -ListFile .\users.txt">Copy</button></div>
+      <div class="cmd"><code>.\Users.ps1 -ListFile .\users.txt -Apply</code><button type="button" class="copy" data-copy=".\Users.ps1 -ListFile .\users.txt -Apply">Copy</button></div>
+    </div>
+  </div>
+
+  <div class="viewer">
+    <div class="vh">
+      <div class="tabs" role="group" aria-label="Choose a script">
+        <button type="button" data-file="Audit.ps1" aria-pressed="true">Audit.ps1</button>
+        <button type="button" data-file="Harden.ps1" aria-pressed="false">Harden.ps1</button>
+        <button type="button" data-file="Users.ps1" aria-pressed="false">Users.ps1</button>
+      </div>
+      <button type="button" id="copyScript">Copy whole script</button>
+    </div>
+    <pre id="scriptText">Loading…</pre>
+  </div>
+  <div class="note"><b>Tested two ways.</b> On real Windows Server 2022, a GitHub Actions run plants 108 CyberPatriot-style vulnerabilities, runs all three scripts in Windows PowerShell 5.1, and then checks the real Windows state and that stock Windows items raise no false alarm: 317 of 317 checks pass. That VM can't become a domain controller, so the domain-controller parts run on real practice-image DCs instead; see <a href="#tested">Tested on real practice images</a>. Beyond Journey's End and King Arthur's Castle were re-run on the Server 2022 version; the other results are from the earlier general version. On the images, Users.ps1 ran only as a dry run, because nobody was there to answer y/N.</div>
+</section>
+
+<section id="tested">
+  <h2>Tested on real practice images</h2>
+  <p class="lede">To see what the scripts really do, images from rows 2, 3, 4 and 9 of the Practice Images sheet were booted on a GitHub Actions runner. A startup hook ran Audit.ps1, Users.ps1 (dry run), Harden.ps1, a reboot and <code>Audit.ps1 -Quick</code>, and saved the image's own score report after each step. Audit never changed a score, as intended: it only reads. Nobody logged in or clicked anything, so the numbers show what the scripts do on their own, before any hand work.</p>
+  <div class="tbl"><table class="results">
+    <thead><tr><th>Image</th><th class="n">Before</th><th class="n">After Harden</th><th class="n">After reboot</th><th class="n">Script penalties</th></tr></thead>
+    <tbody>
+      <tr><td>Beyond Journey's End <span class="sub">row 3 · Server 2022 domain controller · 52 issues · Server 2022 scripts</span></td><td class="n">3</td><td class="n">21<span class="sub">13 of 52</span></td><td class="n">23<span class="sub">14 of 52</span></td><td class="n">0</td></tr>
+      <tr><td>Princeton-Plainsboro <span class="sub">row 9 · Windows 11 · 40 issues</span></td><td class="n">4</td><td class="n">18<span class="sub">11 of 40</span></td><td class="n">17</td><td class="n">0</td></tr>
+      <tr><td>Middlesea Hospital <span class="sub">row 4 · Server 2025 domain controller · 59 issues + 28 bonus</span></td><td class="n">−30</td><td class="n">−16<span class="sub">8 of 59 + 1 bonus</span></td><td class="n">−16</td><td class="n">0</td></tr>
+      <tr><td>Troy Windows 10 Mock <span class="sub">row 2</span></td><td colspan="4">Didn't run. It downloaded twice, but its drive is BitLocker-encrypted and the test setup couldn't reopen it to add the test hook. That's fixed but not re-tested: Google Drive's download limit blocked the next try.</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><b>Harden.ps1 caused no penalty on any image.</b> The general version added 14–15 points on each (Beyond Journey's End 18, Princeton-Plainsboro 10 issues, Middlesea 9). The Server 2022 version takes Beyond Journey's End to 23 points (13 issues fixed besides the one fixed at boot), and Audit's [!] findings drop from 34 to 5. The "Before" points were already there when the image booted.</li>
+    <li><b>Middlesea's −30</b> is two service penalties (DNS server and RoundCube unreachable). They were there at boot, before any script ran, and they're also in the score report that ships inside the image, so the scripts didn't cause them.</li>
+  </ul>
+  <h3>What the runs changed in the scripts</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>What happened</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td>On a domain controller, Harden's password policy never reached the domain (Beyond Journey's End).</td><td>Harden now edits the Default Domain Policy and bumps its version. "Minimum Password Length Configured" then scored.</td></tr>
+      <tr><td>LDAP signing was set, then the Default Domain Controllers Policy put it back.</td><td>Harden now fixes domain GPO values that would undo its settings.</td></tr>
+      <tr><td>The firewall service couldn't start: it had been given a planted dependency on another service (Beyond Journey's End).</td><td>Audit flags it and Harden removes the extra dependency. On the image, "Firewall Enabled" and "Logs Dropped Packets" then scored. Harden now makes this change in the registry, because <code>sc config</code> is denied for this service to administrators. That version passed the Windows CI test but hasn't run on the image yet.</td></tr>
+      <tr><td>Defender was off by policy, so its settings and the ASR rules failed with error 0x800106ba (Princeton-Plainsboro).</td><td>Harden starts Defender and waits for it. If it still isn't fully on, Harden says to reboot and run it again. One missed item was an ASR rule worth 2 points.</td></tr>
+      <tr><td>RDP was off although the README lists it, so Harden skipped the RDP settings, and the image scores them anyway (Princeton-Plainsboro, 3 points).</td><td>Harden applies the secure RDP settings whether RDP is on or off. Turning it on stays your decision.</td></tr>
+      <tr><td>The firewall service fix scored, then was gone after the reboot, and the renamed Guest account was enabled again (Princeton-Plainsboro).</td><td>A planted script resets settings. Reboot, check the score, find the script, then run Harden again (game plan step 6).</td></tr>
+      <tr><td>The README user list had notes inside it and a renamed user (Middlesea). The old parser read the notes as usernames.</td><td>Users.ps1 skips notes, never offers to delete a name the README mentions, and reports look-alike pairs for you to decide.</td></tr>
+      <tr><td>Audit flagged the scoring engine as malware.</td><td>Audit labels it "scoring engine: leave it alone".</td></tr>
+      <tr><td>King Arthur's Castle set Defender to ignore severe, high and moderate threats in local Group Policy. Harden removed the registry values, then its own gpupdate put them back.</td><td>Harden now rewrites the local Registry.pol, and each domain GPO's, to agree with what it set or removed. "Defender Severe threat default action is not set to ignore" then scored.</td></tr>
+      <tr><td>Both DC images registered an unsigned netsh helper DLL (mshcfp.dll, flshpnt.dll).</td><td>Audit's new check found both; Harden unregisters such helpers and leaves the DLL for forensics.</td></tr>
+      <tr><td>The Default Domain Policy edit stopped taking effect in two of three runs after NetBIOS P-node (a CIS setting) was added. It had worked in every earlier run.</td><td>Harden no longer sets P-node. It checks the domain password policy after gpupdate and prints gpresult's reason if a GPO was filtered out; Audit warns when a DC's DNS client doesn't point at itself.</td></tr>
+      <tr><td>sfc couldn't restore sethc.exe after cmd.exe was copied over it: System32 files are hard links into the Windows component store, so the store copy was overwritten too (found in CI).</td><td>Harden moves the backdoor to the backup folder and puts in a clean signed copy (another store version, else the SysWOW64 one).</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Images recommended in "How To Win CyberPatriot"</h3>
+  <p>Run the same way. Two of them use the Magistrate scoring engine, which shows its score only in an on-screen window for a logged-in user, so for those the table shows what Audit found and what the image guide says instead of points.</p>
+  <div class="tbl"><table class="results wide">
+    <thead><tr><th>Image</th><th>Result</th><th>What it changed in the scripts</th></tr></thead>
+    <tbody>
+      <tr><td>Kali's Windows Image <span class="sub">KaliPatriot · Windows 10 · 50 issues</span></td><td>0 → <b>20</b> points after Harden (10 of 50), still 20 after the reboot, no penalties.</td><td>It excluded every .exe file from Defender. Audit now flags extension exclusions for programs and scripts, and Harden removes them.</td></tr>
+      <tr><td>Mushroom Kingdom Server <span class="sub">Magistrate · Server 2019 domain controller</span></td><td>Audit [!] findings 39 → 14 after Harden. By its image guide, Harden's changes match 7 of the 25 non-forensics items (Kerberos pre-auth, password expiry, domain complexity, LSA protection, IIS directory browsing, SMBv1, SMB encryption).</td><td>Harden now also covers 4 more: SMB compression off, the SIGRed workaround, IIS custom error pages (the run set "detailed for local requests"; the guide asks for Custom), and the DC delegation right. Audit now flags 2 more: the Mimikatz DNS plugin DLL and a PsExec-style service. Both scripts now leave the engine's AD account (MAGISTRATE) alone; Harden had changed it.</td></tr>
+      <tr><td>Among the Reindeer <span class="sub">Magistrate · Windows 10</span></td><td>Audit found 34 [!] (sticky-keys backdoor, AppInit DLL, PowerShell profiles, Event Log disabled...). A planted task shut the PC down 26 minutes after boot, before the reboot step. A re-run was refused by Google Drive.</td><td>Audit flags tasks that shut down, restart or log off. The test harness now cancels the countdown and boots the VM again.</td></tr>
+      <tr><td>King Arthur's Castle <span class="sub">Server 2019 domain controller · 61 issues</span></td><td>General version: 0 → <b>14</b> points (12 of 61). Server 2022 version: 0 → <b>23</b> points (17 of 61), the same after the reboot, no penalties. Audit [!] findings 46 → 9. New items that scored: the Zerologon allow-list for Everyone removed (3 points), anonymous LDAP off (2), admins not delegable, Authenticated Users can't add workstations, and Defender no longer told to ignore severe threats.</td><td>Its firewall service was set to log on as another account and could never start (error 1079). Audit now flags that and Harden fixes it in the registry. (The first try froze in the firmware; the harness now resets a frozen VM.)</td></tr>
+      <tr><td>The Cincinnati Zoo <span class="sub">Windows 10 · 30 issues</span></td><td>0 → <b>18</b> points after Harden (8 of 30), still 18 after the reboot, no penalties. Audit [!] findings 32 → 9. "Windows event log enabled and set to automatic" scored: the image disables the Event Log service.</td><td>The first try stalled with a blank screen. The harness now resets a VM that stops writing to disk, and reads the event log with a time limit.</td></tr>
+      <tr><td>My Little Pony <span class="sub">Windows 10 · "broken image" practice</span></td><td>The scripts never started: the image deletes C:\Windows\System32\cmd.exe, and the test's boot hook went through cmd. Two tries, no score.</td><td>Audit flags missing Windows tools, Harden restores them with sfc /scanfile, and the harness no longer needs cmd.exe. Not re-run yet.</td></tr>
+      <tr><td>Santa's Workshop <span class="sub">Windows 10</span></td><td colspan="2">Didn't run: Google Drive refused the download (too many downloads of that file).</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note info"><b>The scripts are a head start, not the round.</b> After Harden, 29 of Princeton-Plainsboro's 40 issues were left: 5 forensics questions, 5 user and group items, 6 malware and file items, 10 settings in the README's apps, 2 Defender and firewall items, and BitLocker. Later script changes target 4 of those (two RDP settings, an ASR rule, and blocking unmatched inbound connections), but they haven't been re-run on that image yet. The other 25 are the hand work this checklist is for.</div>
+  <div class="note">Limits of this test: the scripts ran as SYSTEM through a startup hook, not from a logged-in admin's PowerShell window. Princeton-Plainsboro and Middlesea ran on an earlier version of the scripts, and Google Drive's download limit blocked their re-runs (and Mushroom Kingdom's) on the Server 2022 version. On the latest King Arthur's Castle run, Harden stopped with exit code 1 and no error text after its local-policy step, so its final gpupdate didn't run. The cause isn't known yet (Defender acting once its "ignore threats" policy was gone is the main suspect); Harden now writes its log line by line and the harness records Defender's events when a script stops like that. If Harden stops early in a round, run it again.</div>
+</section>
+
+<section id="scored">
+  <h2>What actually gets scored</h2>
+  <p class="lede">These come from <code>cpxvi_sf_pg_h_server2022_ScoringResource.xml</code> in your repo, the scoring file for the CP-XVI Semifinal Platinum/Gold Server 2022 image. It's the closest thing to an answer key for how the engine thinks. Patterns to take away:</p>
+  <ul>
+    <li>The engine checks <b>end states</b>: "user does not exist", "service Start = 4", "registry value = X". How you got there doesn't matter.</li>
+    <li>Many items are <b>Server-role specific</b> (DNS, LDAP, SYSVOL, ADCS). Those are the Application Security points.</li>
+    <li>The penalties are almost all about <b>breaking what the README needs</b>, plus one policy that went too far (lockout below 5).</li>
+  </ul>
+  <div class="two">
+    <div class="tbl"><table>
+      <thead><tr><th>Category</th><th>Scored item</th><th>Pts</th></tr></thead>
+      <tbody id="scoredBody"></tbody>
+    </table></div>
+    <div class="tbl"><table>
+      <thead><tr><th>Penalty (points lost)</th><th>Pts</th></tr></thead>
+      <tbody id="penBody"></tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="review">
+  <h2>Review of the repo's Main.ps1</h2>
+  <p class="lede">The repo has good ideas. Its sticky-keys hash check, hidden-task finder, BITS check and PersistenceSniper idea are all built into Audit.ps1 here. But several menu options would lose points in a real round. Its own README says option 9 "will generally get negative points."</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Option</th><th>What it does</th><th>Problem</th><th>Risk</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">9 Services</td><td>Disables a fixed list of services</td><td>Disables <code>Netlogon</code> (breaks a domain controller), <code>TermService</code> (RDP), <code>W3SVC</code> (IIS), <code>PlugPlay</code>, <code>W32Time</code> and <code>WinRM</code>, without checking the README. It disables <code>LanmanServer</code> and then sets it back to Automatic later in the same block.</td><td class="sev-h">High</td></tr>
+      <tr><td class="mono">11 Post-Kitty</td><td>Assorted hardening</td><td>Runs <code>vssadmin delete shadows /for=c: /all</code>, which deletes every restore point, the same thing ransomware does, and can destroy forensic evidence. It sets RDP <code>UserAuthentication=0</code>, which <i>turns off</i> Network Level Authentication, and <code>fDenyTSConnections=1</code>, which disables RDP even when RDP is critical.</td><td class="sev-h">High</td></tr>
+      <tr><td class="mono">3 Firewall</td><td>Firewall on plus block rules</td><td>Blocks inbound 21, 22, 23, 25, 110, 161 and 3389 every time, which breaks FTP, SSH, SMTP or RDP when they're critical. Imports a rule file from a path built with <code>$user</code>, which is never set.</td><td class="sev-h">High</td></tr>
+      <tr><td class="mono">7 Passwords</td><td>Random password for every account</td><td>Changes every local account, including yours and the authorized users', to random passwords that are never displayed or saved.</td><td class="sev-m">Medium</td></tr>
+      <tr><td class="mono">6 / 8 Users</td><td>Rebuilds groups from a text file</td><td>Empties each listed group first, then re-adds members. Creates missing users with the password <code>password</code>. Also changes ACL inheritance on <code>HKLM\SAM</code>.</td><td class="sev-m">Medium</td></tr>
+      <tr><td class="mono">21 / 22 Kitty</td><td>HardeningKitty in HailMary mode</td><td>Applies hundreds of CIS and DoD STIG settings at once, so you can't tell which one cost points. Option 21 applies both the <i>member server</i> and the <i>domain controller</i> STIG lists to the same machine, and those conflict.</td><td class="sev-m">Medium</td></tr>
+      <tr><td class="mono">GPO backup</td><td><code>GptTmpl.inf</code> import</td><td><code>SeNetworkLogonRight = Administortors</code> is a typo that won't resolve. It empties <code>SeServiceLogonRight</code>, which can stop services that log on as an account, and denies RDP to all Users.</td><td class="sev-m">Medium</td></tr>
+      <tr><td class="mono">26 IIS</td><td>IIS hardening</td><td>The comment says LocalSystem, but the value 4 is ApplicationPoolIdentity, so the code is right and the comment is wrong. It also disables anonymous authentication on <i>every</i> site, which breaks a public website the README requires.</td><td class="sev-l">Low</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note info">The design lesson: <b>separate finding from fixing.</b> A scan can be as aggressive as you like. A fix should be targeted, reversible, and checked against the README.</div>
+</section>
+
+<section id="guide">
+  <h2>Notes on <i>Windows Security from the Ground Up</i></h2>
+  <p class="lede">The guide by Pratham Rangwala covers the same ground as this page, with more explanation. It's well worth reading in full. Its screenshots and image tables, including its password and lockout values, didn't come through when I read it, so check those on the original. What I added from it: Group Policy review, ASR and exploit protection, hidden and locked services, alternate data streams, permissions, OpenSSH, IIS, RDP and browser settings, AD object permissions, and the Sysinternals workflow.</p>
+  <p class="lede">A few places where I'd correct or qualify it:</p>
+  <div class="tbl"><table>
+    <thead><tr><th>The guide says</th><th>Correction or caution</th></tr></thead>
+    <tbody>
+      <tr><td>OpenSSH settings are in <code>%programdata%\ssh\ssh_config</code></td><td>Server settings are in <code>sshd_config</code>; <code>ssh_config</code> is the client file. The guide uses the right file later on.</td></tr>
+      <tr><td>Set <code>Protocol 2</code></td><td>Current OpenSSH only speaks protocol 2, and the Protocol keyword is obsolete, so the line changes nothing.</td></tr>
+      <tr><td><code>PublicKeyAuthentication yes</code></td><td>The keyword is <code>PubkeyAuthentication</code>. The guide spells it correctly further down.</td></tr>
+      <tr><td>Reset the firewall with <code>netsh advfirewall reset</code></td><td>That deletes every rule, including those critical services need. Write them down first and add them back, as the guide says.</td></tr>
+      <tr><td>Set every exploit protection setting to On</td><td>Mandatory ASLR and DEP-for-everything can crash old programs. Test each README app afterwards.</td></tr>
+      <tr><td>Remove all Defender exclusions</td><td>Right for official rounds as far as we know, but some community practice images need an exclusion for their scoring engine.</td></tr>
+      <tr><td>Consider "Use FIPS compliant algorithms"</td><td>A STIG item that Microsoft stopped recommending in its baselines in 2014. It can break some programs. Only set it if you have a reason.</td></tr>
+      <tr><td>Delete the GroupPolicy folders, or run <code>dcgpofix</code>, to reset</td><td>Valid when policy is a mess, but it also removes good and README-required settings. Back up first (LGPO or GPMC backup).</td></tr>
+      <tr><td>AD File Shares: "to be finished"</td><td>From the scoring file: SYSVOL and NETLOGON must stay shared (5-point penalties each), Everyone Full on SYSVOL was scored, and hardened UNC paths for both were scored.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="practice">
+  <h2>Practice plan</h2>
+  <p class="lede">Picked from the <a href="https://docs.google.com/spreadsheets/d/1cdVHtk4w5JDJCYy-EO2_ycr0ZqMgUyjFOVDn5Y8eGVw/edit" target="_blank" rel="noopener">Practice Images sheet</a> you shared, ordered from easier to harder. Download links and logins are in the sheet. Its author notes that red rows are unverified or broken. Play each image on a timer (4 hours is a reasonable session) before you look at any walkthrough.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Stage</th><th>Image</th><th>OS</th><th>Sheet difficulty</th><th>Practices</th></tr></thead>
+    <tbody>
+      <tr><td>1 Warm-up</td><td>Santa's Workshop</td><td>Win 10</td><td>[1] Easy</td><td>Basics; has a video walkthrough</td></tr>
+      <tr><td>1 Warm-up</td><td>Jason</td><td>Server 2022</td><td>[1] Easy</td><td>First AD DS + DNS image</td></tr>
+      <tr><td>1 Warm-up</td><td>Cincinnati Zoo</td><td>Win 10</td><td>[2] Easy–Med</td><td>SMB; has an answer key. <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>2 Core</td><td>Kali's Windows Image</td><td>Win 10</td><td>[3] Medium</td><td>OpenSSH + SMB settings. <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>2 Core</td><td>System Hardening 9</td><td>Server 2022</td><td>[3] Medium</td><td>MailEnable SMTP + IIS</td></tr>
+      <tr><td>2 Core</td><td>L'Équipe du Dictateur</td><td>Win 11</td><td>[3] Medium</td><td>RDP + SMB; has an answer key</td></tr>
+      <tr><td>3 Drills</td><td>Windows Persistence Practice</td><td>Server 2025</td><td>[5] Hard</td><td>Only persistence. Test Audit.ps1 here.</td></tr>
+      <tr><td>3 Drills</td><td>Policy Violation Image</td><td>Win 11</td><td>[5] Hard</td><td>Only malware, files and software, plus forensics</td></tr>
+      <tr><td>3 Drills</td><td>District 13</td><td>Server 2022</td><td>[4] Med–Hard</td><td>AD DS, AD CS, IIS, SQL; has a walkthrough</td></tr>
+      <tr><td>3 Drills</td><td>My Little Pony</td><td>Win 10</td><td>[4] Med–Hard</td><td>FTP server security. Deletes cmd.exe ("broken image" practice). <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>4 State+</td><td>Dead by Daylight</td><td>Server 2019</td><td>[7] Super Hard</td><td>AD + DHCP (rated 10)</td></tr>
+      <tr><td>4 State+</td><td>King Arthur's Castle</td><td>Server 2019</td><td>[7] Super Hard</td><td>AD DS, DNS, RDP (rated 10). <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>4 State+</td><td>Princeton-Plainsboro</td><td>Win 11</td><td>[6] Hard–Super Hard</td><td>SMB, RDP, game server; has an answer key. <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>4 State+</td><td>Beyond Journey's End</td><td>Server 2022</td><td>[7] Super Hard</td><td>AD, DNS, RDP. <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>4 State+</td><td>Middlesea Hospital</td><td>Server 2025</td><td>[7] Super Hard</td><td>AD, AD CS, DNS, mail, IIS webmail, MySQL, SMB, SSH; has bonus items. <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>4 State+</td><td>Troy Windows 10 Mock</td><td>Win 10</td><td>[8] Super-Duper Hard</td><td>BitLocker, many critical apps; has an answer key</td></tr>
+      <tr><td>4 State+</td><td>Among the Reindeer</td><td>Win 10</td><td>[4] Med–Hard</td><td>Magistrate image; login on <a href="https://magistrate.shiversoft.net/" target="_blank" rel="noopener">its page</a>. A planted task shuts the PC down. <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>4 State+</td><td>Mushroom Kingdom Server</td><td>Server 2019</td><td>[6] Hard–Super Hard</td><td>AD, DNS, IIS, SQL; Magistrate image with an image guide; the 7z password is on its page. <a href="#tested">Scripts tested here</a></td></tr>
+      <tr><td>4 State+</td><td>Baldi's Basics / Tokyo-3</td><td>Server 2022 / 2025</td><td>[7] Super Hard</td><td>Deep AD; Tokyo-3 adds IIS, MySQL, WinRM</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note">On the images marked "Scripts tested here", Harden.ps1 alone found about 10 issues. Run the scripts as you would in a round, then spend your practice time on what's left. That's the part a script can't do for you.</div>
+  <div class="note info"><b>From <a href="https://akshayrohatgi.com/blog/posts/How-To-Win-CyberPatriot/" target="_blank" rel="noopener">How To Win CyberPatriot</a></b> (Akshay Rohatgi, three-time national champion). The parts that matter most for Windows:
+    <ul>
+      <li>Treat the image as incident response, not a settings list.</li>
+      <li>Baseline against a clean Windows.</li>
+      <li>Script only what you can make consistent, and plan how you'll find what the scripts miss.</li>
+      <li>Learn a service by installing and configuring it yourself.</li>
+      <li>After editing a service's configuration, restart it and check it still works.</li>
+      <li>Expect broken tools at the state round.</li>
+    </ul>
+    Free practice for the basics: TryHackMe's Windows Fundamentals 1–3 and Active Directory Basics rooms, UnderTheWire Century (PowerShell), the DISA STIGs on stigviewer.com and the CIS Benchmarks. The <a href="https://github.com/Ripper1004/CyberPatriot-Toolkit" target="_blank" rel="noopener">CyberPatriot-Toolkit</a> has click-by-click steps for most settings on this page. Where its values differ (for example minimum password length 12 instead of 14), either is reasonable, and a number in the README wins.</div>
+  <div class="note info">After each image, write down every vulnerability you missed and which category it was in. Add the ones you'll see again to this checklist or to Audit.ps1. That habit improves your score more than any script.</div>
+</section>
+
+<section id="beyond">
+  <h2>Beyond CyberPatriot</h2>
+  <p class="lede">Every category here maps to real security work. Learning the real names now helps in CCDC, college competitions, and certifications like CompTIA Security+.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>What you did in the image</th><th>Real-world name</th></tr></thead>
+    <tbody>
+      <tr><td>Password, lockout, user rights, security options</td><td>CIS Benchmarks and DISA STIGs (the lists HardeningKitty uses)</td></tr>
+      <tr><td>Sticky-keys / utilman backdoor</td><td>MITRE ATT&amp;CK <span class="chip">T1546.008</span> Accessibility Features</td></tr>
+      <tr><td>IFEO debugger keys</td><td><span class="chip">T1546.012</span> Image File Execution Options Injection</td></tr>
+      <tr><td>Run keys and Startup folder</td><td><span class="chip">T1547.001</span> Registry Run Keys / Startup Folder</td></tr>
+      <tr><td>Winlogon Shell / Userinit changes</td><td><span class="chip">T1547.004</span> Winlogon Helper DLL</td></tr>
+      <tr><td>Scheduled tasks, including hidden ones</td><td><span class="chip">T1053.005</span> Scheduled Task</td></tr>
+      <tr><td>WMI event subscriptions</td><td><span class="chip">T1546.003</span> WMI Event Subscription</td></tr>
+      <tr><td>BITS jobs</td><td><span class="chip">T1197</span> BITS Jobs</td></tr>
+      <tr><td>PowerShell profile scripts</td><td><span class="chip">T1546.013</span> PowerShell Profile</td></tr>
+      <tr><td>LSA notification packages</td><td><span class="chip">T1556.002</span> Password Filter DLL</td></tr>
+      <tr><td>Web shells in wwwroot</td><td><span class="chip">T1505.003</span> Web Shell</td></tr>
+      <tr><td>netsh portproxy</td><td><span class="chip">T1090.001</span> Internal Proxy</td></tr>
+      <tr><td>Replicating Directory Changes rights</td><td><span class="chip">T1003.006</span> DCSync</td></tr>
+      <tr><td>"Do not require Kerberos pre-auth"</td><td><span class="chip">T1558.004</span> AS-REP Roasting</td></tr>
+    </tbody>
+  </table></div>
+  <p>Tools worth learning properly: <b>Sysinternals Autoruns</b> (every persistence location in one view), <b>Process Explorer</b>, <b>TCPView</b>, and the Event Viewer Security log. They're free from Microsoft and allowed in most competitions. Check the current rules book.</p>
+</section>
+
+<footer>
+  <p><b>Sources:</b> the Windows-Script-and-Resources-TroyHS repo (Main.ps1, team checklists, the CP-XIV vulnerability category sheets, the CP-XVI scoring resource), the Practice Images Google Sheet, and the guide <i>Windows Security from the Ground Up</i> (read from its view page; the guide's images were not available).</p>
+  <p>Recommended values follow CIS and Microsoft baseline guidance, adjusted for things CyberPatriot has penalized. A README instruction always overrides this page.</p>
+</footer>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  // ---------------- checklist data
+  var CATS = [
+    {name:"Forensic Questions", w:3, s:3, desc:"About 5 points each. Answer before changing anything.", items:[
+      ["Read every question, then answer before any cleanup","Deleting a user or file can delete the answer. The answer goes on the ANSWER: line in the exact format asked.","manual",""],
+      ["Know the forensics toolbox","Hashes, Base64, hidden data streams, SIDs and event IDs come up most.","manual","Get-FileHash .\\file -Algorithm SHA256   # or MD5 / SHA1\n[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('...'))\nGet-Item .\\file -Stream *          # alternate data streams\nGet-LocalUser | Select Name, SID\nGet-WinEvent -FilterHashtable @{LogName='Security';Id=4720}   # 4720 user created, 4732 added to group, 4624/4625 logon"],
+      ["Get a SYSTEM shell when a question needs one","Some answers are only readable by SYSTEM: the SYSTEM profile (C:\\Windows\\System32\\config\\systemprofile), HKLM\\SECURITY and the SAM. A PPTH question hid its flag in the SYSTEM account's Documents folder. PsExec from Sysinternals opens a SYSTEM prompt.","manual","psexec.exe -accepteula -s -i cmd.exe\nwhoami   # nt authority\\system"],
+      ["Read planted tasks and scripts before deleting them","Questions ask what a planted task or script does: the quote inside the script that resets security options, the task that blue-screens the PC. Write down the task name, action and file first.","manual","Get-ScheduledTask | Where TaskPath -notlike '\\Microsoft\\*' | Select TaskPath, TaskName, @{n='Runs';e={$_.Actions.Execute + ' ' + $_.Actions.Arguments}}"],
+      ["Where Windows evidence hides","Each user's PowerShell history (ConsoleHost_history.txt), the Recycle Bin, the Security log (4624 logon, 4625 failed logon, 4720 user created, 4732 added to a group, 4698 task created, 1102 log cleared), the System log (7045 service installed) and the Application log (MsiInstaller, for installs). Office files are ZIP archives: copy one, rename it .zip and look inside. If PowerShell transcription is on (gpedit > Windows PowerShell > Turn on PowerShell Transcription shows the folder), every command an attacker typed is in those logs: Mushroom Kingdom's answers were there. On a domain controller, deleted users can still be in the AD Recycle Bin.","manual","Get-ChildItem C:\\Users\\*\\AppData\\Roaming\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt -Force\nGet-ChildItem 'C:\\$Recycle.Bin' -Recurse -Force\nGet-WinEvent -FilterHashtable @{LogName='System';Id=7045} | Format-List TimeCreated, Message\nGet-ADObject -LDAPFilter '(msDS-LastKnownRDN=*)' -IncludeDeletedObjects -Properties *   # DC: deleted users and their SIDs"],
+      ["Decode in layers","Base64, hex, ROT13 and URL encoding are common, often stacked (Base64 of hex). CyberChef's Magic operation guesses each layer. On the image, PowerShell can do Base64 and hex.","manual","[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('aGVsbG8='))\n-join ('68656c6c6f' -split '(..)' | Where-Object { $_ } | ForEach-Object { [char][Convert]::ToByte($_, 16) })"]
+    ]},
+    {name:"User Auditing", w:5, s:6, desc:"Authorized users, groups and per-user settings. The second-largest category.", items:[
+      ["Delete users not in the README","The engine checks that the account no longer exists, so disabling it isn't enough.","users",".\\Users.ps1 -ListFile .\\users.txt -Apply"],
+      ["Remove admin rights from non-admins and add missing admins","On a DC also check Domain Admins, Enterprise Admins and Schema Admins.","users",""],
+      ["Look for hidden accounts","Names ending in $ don't show in net user. Use Get-LocalUser.","audit","Get-LocalUser | Select Name, Enabled, SID"],
+      ["Guest disabled; built-in Administrator disabled unless you need it","Find them by SID ending -501 and -500, because they may be renamed.","harden",""],
+      ["Fix per-user flags","Password never expires, password not required, user cannot change password.","harden","Set-LocalUser -Name bob -PasswordNeverExpires $false -UserMayChangePassword $true\nnet user bob /passwordreq:yes"],
+      ["Change insecure passwords the README mentions","Use a strong password and write it down. Never change your own unless the README says to.","users",".\\Users.ps1 -ListFile .\\users.txt -Apply -ResetPasswords"],
+      ["No automatic logon with a stored password","AutoAdminLogon = 1 with a plain-text DefaultPassword in Winlogon is a classic plant, and sometimes a forensics answer. Harden.ps1 removes it.","harden","Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon' | Select AutoAdminLogon, DefaultUserName, DefaultPassword"],
+      ["Check Remote Desktop Users, Backup Operators and Remote Management Users","These groups grant real power. Membership should match the README.","audit",""],
+      ["Pre-Windows 2000 Compatible Access has no Everyone or Anonymous","Scored on the CP-XVI semifinal Server image. Harden.ps1 removes both (Server 2022's default is Authenticated Users only).","dc","Remove-ADGroupMember 'Pre-Windows 2000 Compatible Access' -Members 'S-1-1-0'"],
+      ["AD account flags: pre-auth, reversible encryption, delegation","Kerberos pre-auth not required leads to AS-REP roasting. Harden.ps1 fixes all three, plus DES-only keys and \"cannot change password\", and marks admins \"sensitive and cannot be delegated\". It skips the disabled Guest: a blank password and PasswordNotRequired are Windows defaults for it.","dc","Get-ADUser -Filter * -Properties DoesNotRequirePreAuth,AllowReversiblePasswordEncryption,TrustedForDelegation"],
+      ["Computer objects ManagedBy Domain Users; DCSync rights for Everyone","Both were scored items. Audit.ps1 lists them. Fix them in dsa.msc (Advanced Features, Security tab).","dc",""],
+      ["Fine-grained password policies","A weak password settings object (PSO) quietly overrides the Default Domain Policy for its members. Audit.ps1 lists them.","dc","Get-ADFineGrainedPasswordPolicy -Filter *"],
+      ["AD object permissions and GPO delegation","Who has GenericAll, WriteDacl or WriteOwner on the domain, AdminSDHolder and the admin groups, and who can edit each GPO. Audit.ps1 flags anything non-default.","dc",""],
+      ["Reset the default GPOs only as a last resort","dcgpofix puts Default Domain Policy and Default Domain Controllers Policy back to factory settings, including anything the README relies on. Back them up in gpmc.msc first.","dc","dcgpofix"],
+      ["Create the groups the README asks for","\"Remote Work group created and populated\" was scored on PPTH. Read the README for groups to create and fill, not only users to delete.","manual","New-LocalGroup -Name 'Remote Work'\nAdd-LocalGroupMember -Group 'Remote Work' -Member alice, bob"],
+      ["RID hijacking","A standard account whose RID in the SAM was changed to 500 logs on with administrator rights while every group looks correct. Scored on the Troy Windows 10 mock. In a SYSTEM regedit, compare HKLM\\SAM\\SAM\\Domains\\Account\\Users\\<RID>\\F with a normal user's.","manual",""],
+      ["Read the README user list closely","Real READMEs put notes inside the list (\"saturnalorbit (Hey, that's not your real name?\", \"(I had to change it again - Ian)\") and rename people (README says stanley.stevenson, the account is mr.stevenson). Middlesea Hospital had all three. Users.ps1 skips the notes, never offers to delete a name that appears in the README, and reports look-alike pairs for you to decide.","users",""],
+      ["DC: Domain Admins, not just Administrators","On a domain controller, admin rights come from Domain Admins and Enterprise Admins. On Middlesea, two README standard users (r.hugh, m.booker) were in Domain Admins. Users.ps1 checks both groups.","users","Get-ADGroupMember 'Domain Admins' | Select SamAccountName"],
+      ["DC: hidden admins","A user whose primary group is Domain Admins never shows in the group's Members list, and SID history or adminCount=1 can hand out admin rights too. Audit.ps1 shows all three; Users.ps1 can remove a hidden member (it moves the primary group back to Domain Users first).","dc","Get-ADUser -Filter * -Properties PrimaryGroupID,SIDHistory,adminCount | Where-Object { $_.PrimaryGroupID -ne 513 -or $_.SIDHistory -or $_.adminCount } | ft Name,PrimaryGroupID,SIDHistory,adminCount"],
+      ["DC: delegation that lets one account impersonate others","Unconstrained delegation on a user or a non-DC computer, protocol transition (\"any authentication protocol\"), and resource-based delegation (msDS-AllowedToActOnBehalfOfOtherIdentity). Harden.ps1 clears unconstrained delegation; Audit.ps1 flags the other two for you to clear in dsa.msc.","dc","Get-ADComputer -Filter * -Properties msDS-AllowedToActOnBehalfOfOtherIdentity,TrustedForDelegation | ft Name,TrustedForDelegation,msDS-AllowedToActOnBehalfOfOtherIdentity"]
+    ]},
+    {name:"Account Policies", w:2, s:2, desc:"Password and lockout policy. On a DC, set these in the Default Domain Policy GPO.", items:[
+      ["Password policy","History 24, maximum age 60, minimum age 1, minimum length 14, complexity Enabled, reversible encryption Disabled.","harden","secpol.msc > Account Policies > Password Policy"],
+      ["Lockout policy: threshold 5–10, never below 5","\"Lockout threshold less than 5\" was a 3-point PENALTY. Use 10 with 30-minute duration and reset.","harden","net accounts   # quick check of the effective values"],
+      ["Domain controller: edit the Default Domain Policy","Local secpol doesn't set domain policy. Harden.ps1 edits the Default Domain Policy for you and bumps its version so gpupdate applies it (on Beyond Journey's End, \"Minimum Password Length Configured\" then scored). Check the result in gpmc.msc. Kerberos max service ticket lifetime (600 min) was scored on another image.","harden","gpmc.msc > Default Domain Policy > Edit > Computer Config > Policies > Windows Settings > Security Settings > Account Policies\ngpupdate /force"]
+    ]},
+    {name:"Local Policies", w:4, s:4, desc:"Audit policy, User Rights Assignment, Security Options.", items:[
+      ["Audit Success and Failure on every subcategory","\"Audit Process Creation\" and \"Include command line\" were both scored.","harden","auditpol /get /category:*"],
+      ["Dangerous user rights","Act as part of the OS, Access Credential Manager, Create a token: assigned to no one. Debug, Take ownership, Load drivers: Administrators only. Deny logon to Guests.","harden","secpol.msc > Local Policies > User Rights Assignment"],
+      ["Enable computer and user accounts to be trusted for delegation","No one on workstations and member servers, Administrators only on a DC. \"Domain Users may not...\" was scored.","harden",""],
+      ["Look for Everyone, Users or one specific user in sensitive rights","A specific username in a powerful right is a planted vulnerability. Audit.ps1 flags any RID of 1000 or above.","audit",""],
+      ["Security Options","No anonymous SAM/share enumeration, no LM hash, NTLMv2 only, SMB signing, Ctrl+Alt+Del, hide last user, UAC on the secure desktop, blank passwords limited to the console.","harden",""],
+      ["DC: LDAP server signing = Require signing","Scored on the CP-XVI semifinal image. On Beyond Journey's End the Default Domain Controllers Policy set it back to 1 at every refresh, so Harden.ps1 also fixes the GPO. Any security option a domain GPO defines wins over the local setting.","harden",""],
+      ["Review every configured Group Policy setting","gpedit.msc > Administrative Templates > All Settings, sorted by State. Audit.ps1 prints the same entries from Registry.pol, plus every domain GPO on a DC. Many are legitimate; compare with a baseline.","audit",""],
+      ["Use Advanced Audit Policy, and save it","Configure Success and Failure under Advanced Audit Policy Configuration. \"Audit: Force audit policy subcategory settings\" must be Enabled so it wins over the legacy page.","harden","auditpol /backup /file:C:\\audit.csv\nauditpol /restore /file:C:\\audit.csv"],
+      ["Build a reusable policy with LGPO","Microsoft's LGPO tool saves your tuned local policy and reapplies it in seconds. Build and test it on practice images, not for the first time in a round.","manual","LGPO.exe /b C:\\LGPO\nLGPO.exe /g C:\\LGPO\\{GUID-folder}"],
+      ["Last resort: reset local Group Policy","This removes good settings along with the bad. Harden.ps1's backup folder or an LGPO backup lets you recover.","manual","rd /s /q C:\\Windows\\System32\\GroupPolicy\nrd /s /q C:\\Windows\\System32\\GroupPolicyUsers\nsecedit /configure /cfg %windir%\\inf\\defltbase.inf /db defltbase.sdb /verbose\ngpupdate /force"],
+      ["PrintNightmare: Point and Print","Only administrators may install printer drivers, and Point and Print must always warn and ask for elevation. An image can plant the unsafe values even on an updated Windows. Harden.ps1 sets all three.","harden","Get-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Printers\\PointAndPrint'   # RestrictDriverInstallationToAdministrators 1, NoWarningNoElevationOnInstall 0, UpdatePromptSettings 0"],
+      ["Settings that are safe until someone plants them","Windows is secure here by default, so Audit.ps1 only flags a planted value: sharing model Guest only, machine account password changes disabled, SafeDllSearchMode 0, users allowed to control installs, insecure guest SMB logons, shares or named pipes anyone can open without a password, remote SAM calls open to Everyone. Harden.ps1 puts them all back.","harden",""],
+      ["Logging and name resolution","PowerShell script block and module logging on, so an attacker's commands land in the event log. LLMNR off, because attackers answer LLMNR requests to steal password hashes. Harden.ps1 sets all three by policy.","harden","Get-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient'   # EnableMulticast 0"],
+      ["DC: user rights come from the Default Domain Controllers Policy","Mushroom Kingdom gave Everyone \"Enable computer and user accounts to be trusted for delegation\" and \"Allow log on locally\" there, so secpol.msc can't fix it. Harden.ps1 now removes Everyone, Users, Domain Users and single users from the dangerous rights in every GPO, never empties a logon right, and never removes you. Check the result in gpmc.msc.","harden","gpmc.msc > Default Domain Controllers Policy > Edit > Computer Config > Policies > Windows Settings > Security Settings > Local Policies > User Rights Assignment"],
+      ["DC: passwords in Group Policy Preferences","A cpassword in SYSVOL\\...\\Preferences\\*.xml can be decrypted by every domain user, because Microsoft published the key (MS14-025). Audit.ps1 decrypts it for you, which can be a forensics answer. Then delete the preference item in gpmc.msc and change that password.","dc","Get-ChildItem \"$env:windir\\SYSVOL\\sysvol\" -Recurse -Include *.xml | Select-String cpassword"],
+      ["DC: Default Domain Policy turned off or unlinked","If the Default Domain Policy is disabled or its link is removed, the domain password and lockout policy silently stop applying. Harden.ps1 re-enables and re-links both default GPOs, sets ms-DS-MachineAccountQuota to 0 and turns on the AD Recycle Bin.","dc","Get-GPO -All | ft DisplayName,GpoStatus\nGet-GPInheritance -Target (Get-ADDomain).DistinguishedName"],
+      ["CIS Server 2022 settings that never get in a README's way","CredSSP \"Force Updated Clients\", boot-start driver policy 3, Spooler RPC privacy, no printer drivers over HTTP, UAC remote restrictions for local accounts, WinRM without stored RunAs credentials, a 196 MB Security log. On a DC also LDAP channel binding Always, no task scheduling for Server Operators, and no DSRM network logon. Harden.ps1 sets them all. It does not set NetBIOS P-node: on two DC practice-image runs that had it, the Default Domain Policy stopped applying.","harden",""],
+      ["Settings made in gpedit come back","A value set in Group Policy (gpedit.msc = the local Registry.pol, or a domain GPO) returns at the next refresh, so fixing the registry alone doesn't last. King Arthur's Castle told Defender to ignore severe, high and moderate threats this way. Harden.ps1 now fixes the policy files too; by hand, set the same setting in gpedit.msc or gpmc.msc to Not Configured.","harden","gpedit.msc > Computer Configuration > Administrative Templates > All Settings (sort by State)"]
+    ]},
+    {name:"Defensive Countermeasures", w:1, s:1, desc:"Firewall, antivirus, encryption.", items:[
+      ["Firewall on for Domain, Private and Public","Also check that a Group Policy key isn't forcing it off. The scorer checked the policy path.","harden","Get-NetFirewallProfile | Select Name, Enabled"],
+      ["Defender real-time protection on; no policy keys disabling it","DisableAntiSpyware and DisableRealtimeMonitoring under HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender.","harden","Get-MpComputerStatus | Select AntivirusEnabled, RealTimeProtectionEnabled"],
+      ["Review Defender exclusions by hand","Remove planted ones, but some practice images need an exclusion for the scoring engine (for example C:\\aeacus). A whole drive such as C:\\ excluded is always a vulnerability, and so is an extension exclusion like .exe, which makes Defender ignore every program (KaliPatriot's Windows 10 image, Mushroom Kingdom). Audit.ps1 flags them. Harden.ps1 removes extension exclusions, whole-drive exclusions and exclusions for one unsigned program (Beyond Journey's End excluded its own malware, C:\\Windows\\System32\\rvlkl.exe); folder exclusions stay for you to judge.","audit","Get-MpPreference | Select ExclusionPath, ExclusionProcess, ExclusionExtension"],
+      ["Attack Surface Reduction rules","Harden.ps1 turns on 13 rules in Block mode: LSASS credential theft, Office and script abuse, WMI persistence, unsigned USB programs, vulnerable drivers. Any rule set to Disabled (0) by a planted policy should go.","harden","Get-MpPreference | Select AttackSurfaceReductionRules_Ids, AttackSurfaceReductionRules_Actions"],
+      ["Cloud protection, PUA blocking, fresh signatures, a scan","Harden.ps1 sets the first two. Then update definitions and scan.","harden","Update-MpSignature\nStart-MpScan -ScanType QuickScan"],
+      ["Exploit protection and DEP","DEP, CFG, SEHOP and ASLR on, with DEP for all programs (OptOut). Look for per-program overrides that switch them off. Run Harden.ps1 -ExploitProtection only after testing the README apps, since very old programs can crash.","audit","sysdm.cpl > Advanced > Performance > Settings > Data Execution Prevention"],
+      ["Controlled folder access and memory integrity","Both are good, but test first. Controlled folder access can stop README apps from saving to Documents, and memory integrity often can't run inside a VM.","manual",""],
+      ["Firewall rules pushed by Group Policy","GP rules override local ones. Audit.ps1 lists them. If you reset the firewall with netsh advfirewall reset, note the rules critical services need and add them back.","audit","wf.msc"],
+      ["Defender must not ignore threats","A policy under Windows Defender\\Threats\\ThreatSeverityDefaultAction, or a High/Severe default action of Allow, tells Defender to leave what it finds (3 points on PPTH). Script scanning off was scored too. Audit.ps1 flags both and Harden.ps1 fixes both.","harden","Get-MpPreference | Select *ThreatDefaultAction, DisableScriptScanning"],
+      ["BitLocker, if the README allows","Turning BitLocker on was scored on PPTH. A VM with no TPM needs the policy \"Require additional authentication at startup\" with \"Allow BitLocker without a compatible TPM\". Save the recovery password before you reboot.","manual","manage-bde -status C:\nmanage-bde -protectors -add C: -RecoveryPassword\nmanage-bde -on C: -Password"],
+      ["Virtualization-based security and Secure Boot","Both were scored on the Troy mock. Secure Boot is a VM setting: shut the VM down, then VMware Settings > Options > Advanced > Enable secure boot. It only works if the image already boots UEFI. Audit.ps1 reports VBS.","manual","msinfo32   # Secure Boot State, Virtualization-based security"],
+      ["Defender turned off by policy","Removing the DisableAntiSpyware policy isn't enough: the Defender service has to be running before any Defender setting or ASR rule can be applied. On Beyond Journey's End every Defender setting failed with 0x800106ba until we fixed the order. Harden.ps1 now starts it first; if it says Defender isn't answering, reboot and run Harden.ps1 again.","harden","Get-Service WinDefend\nGet-MpComputerStatus | Select AMServiceEnabled, RealTimeProtectionEnabled"],
+      ["Firewall service disabled or won't start","\"Windows Firewall service enabled & started\" was scored on PPTH (MpsSvc Disabled). On Beyond Journey's End it couldn't start at all: the image made MpsSvc depend on the Defender ATP service (Sense), which never starts on a normal PC. Windows' own dependencies are mpsdrv, bfe and (Server 2022) nsi. sc.exe config is denied for this service even to admins, so edit DependOnService in regedit and reboot. On King Arthur's Castle it was set to log on as another account, so it failed with error 1079 (\"different from the account specified for other services running in the same process\"); Windows uses NT AUTHORITY\\LocalService. Audit.ps1 flags both tricks and prints the last start error; Harden.ps1 fixes both registry values, and the firewall starts after the reboot.","harden","sc.exe qc MpsSvc   # look at DEPENDENCIES and SERVICE_START_NAME\nregedit > HKLM\\SYSTEM\\CurrentControlSet\\Services\\MpsSvc > DependOnService, ObjectName   # fix, then reboot"],
+      ["Block unmatched inbound connections on every profile","\"Incoming connections not matching a rule are blocked in Public profile\" was scored on PPTH. Also check for a Group Policy value that says allow.","harden","Get-NetFirewallProfile | Select Name, DefaultInboundAction"],
+      ["Tamper Protection on, by hand","Scripts can't turn it on. Windows Security > Virus & threat protection > Manage settings > Tamper Protection. Do it after you've finished changing Defender settings, because it then blocks changes, yours included. Server 2016 and 2019 don't show it.","manual","Get-MpComputerStatus | Select IsTamperProtected"],
+      ["Turning the firewall on can cut off a README service","Harden.ps1 turns the firewall on and blocks unmatched inbound connections. Windows roles (IIS, DNS, AD) bring their own allow rules, but a third-party server may not: on PPTH, \"SRCDS allowed through firewall\" was a scored item. After Harden, check each README service still answers, and add an allow rule for its program. Keep the outbound default at Allow: Block can stop updates and the score report from reaching the server.","manual","New-NetFirewallRule -DisplayName 'SRCDS' -Direction Inbound -Program 'C:\\path\\to\\srcds.exe' -Action Allow\nGet-NetFirewallProfile | Select Name, Enabled, DefaultInboundAction, DefaultOutboundAction"],
+      ["Server: Defender can be uninstalled","On Windows Server, Defender is a feature, so an image can remove it completely (no WinDefend service, no Mp cmdlets). Harden.ps1 reinstalls it; reboot, then run Harden.ps1 again for the Defender settings.","harden","Get-WindowsFeature Windows-Defender\nInstall-WindowsFeature Windows-Defender"],
+      ["IE Enhanced Security Configuration","A Server-only setting (Server Manager > Local Server). Some images score it on. Harden.ps1 turns it on for admins and users; it only affects Internet Explorer, not Edge.","harden",""]
+    ]},
+    {name:"Service Auditing", w:2, s:2, desc:"Enable and disable services. Always a README decision.", items:[
+      ["Decide each risky service against the README","Telnet, Remote Registry, SNMP, FTP, UPnP/SSDP, Print Spooler, Fax, RDP, IIS, ADCS. Fax and AD Certificate Services were scored.","audit","Stop-Service RemoteRegistry; Set-Service RemoteRegistry -StartupType Disabled"],
+      ["Never disable what the README needs","DNS stopped, SMB client off and SYSVOL/NETLOGON shares removed were 5-point penalties each.","manual",""],
+      ["Make sure required services are running and Automatic","Sometimes the vulnerability is a critical service that was turned off.","manual","Set-Service <name> -StartupType Automatic; Start-Service <name>"],
+      ["Services that should always run","Event Log, Firewall, Base Filtering Engine, Defender, Workstation; Windows Update and Windows Time not disabled. On a DC also AD DS, AD Web Services, KDC, Netlogon, Server, DNS and DFS Replication. Harden.ps1 turns these back on if they're off.","harden",""],
+      ["DC: Print Spooler off unless the README needs printing","PrintNightmare. Microsoft and CIS both say no Spooler on a domain controller. Harden.ps1 disables it when the DC shares no printer (skip with -KeepServices).","dc","Stop-Service Spooler -Force; Set-Service Spooler -StartupType Disabled"],
+      ["Hidden services","A service whose permissions block listing doesn't appear in services.msc. Audit.ps1 compares the registry with Get-Service.","audit",""],
+      ["Locked services","A deny entry in a service's permissions stops you from stopping or editing it. Copy a normal service's permissions onto it.","audit","sc.exe sdshow <name>\nsc.exe sdset <name> ((sc.exe sdshow dhcp) -join '')"],
+      ["Unquoted service paths","Put quotes around ImagePath under HKLM\\SYSTEM\\CurrentControlSet\\Services\\<name>.","audit",""],
+      ["Recovery actions on critical services","services.msc > Properties > Recovery: restart the service on first and second failure, like a default service.","manual",""],
+      ["Built-in services with a swapped program","Malware can take over a real service (Troy mock: Windows Update Medic Service pointed at C:\\Windows\\Globalization\\Sorting\\...exe and was hidden). A service with a ServiceDll that doesn't run svchost, or an exe in an odd C:\\Windows folder, is suspect. Audit.ps1 flags both. Put the ImagePath back, then make sure the real service runs.","audit","Get-CimInstance Win32_Service -Filter \"Name='WaaSMedicSvc'\" | Select PathName"],
+      ["Server services no README needs","Remote Registry starts automatically on Windows Server (it is off on Windows 10/11) and is a common scored item; so are SSDP, UPnP host and Simple TCP/IP. Harden.ps1 stops and disables them unless you pass -KeepServices.","harden","Get-Service RemoteRegistry,SSDPSRV,upnphost,simptcp -ErrorAction SilentlyContinue"],
+      ["Service permissions and failure commands","A service that Users can reconfigure (change its program path) is an instant SYSTEM shell, and a failure command runs a program every time the service crashes. Audit.ps1 flags both.","audit","sc.exe sdshow <service>\nsc.exe qfailure <service>"]
+    ]},
+    {name:"Application Security", w:6, s:7, desc:"Settings of critical services and required apps. The biggest category on every image.", items:[
+      ["DNS: no zone transfers to any server, secure updates only, cache pollution protection","All three were scored on the Server 2022 semifinal image.","dc","Get-DnsServerZone | Select ZoneName, DynamicUpdate, SecureSecondaries\nGet-DnsServerCache | Select EnablePollutionProtection"],
+      ["Active Directory: anonymous LDAP bind off; no Everyone DCSync rights","dsHeuristics '0000002' (7th character 2) allowed anonymous LDAP on Beyond Journey's End; Harden.ps1 clears that character. DCSync rights on the domain root are Audit.ps1's job: remove them in dsa.msc.","dc","Get-ADObject \"CN=Directory Service,CN=Windows NT,CN=Services,$((Get-ADRootDSE).configurationNamingContext)\" -Properties dsHeuristics"],
+      ["IIS: directory browsing off, custom error pages, logging on, HTTPS, app pool not LocalSystem","Harden.ps1 does the first three. Add an HTTPS binding with a self-signed certificate, and check anonymous access against the README. Look for web shells and phpinfo pages in the web root.","audit","%windir%\\system32\\inetsrv\\appcmd list vdir"],
+      ["FTP (IIS or FileZilla): no anonymous login, require TLS, users restricted to their folder","Only if FTP is a critical service. Otherwise remove it. Audit.ps1 flags anonymous IIS FTP.","audit",""],
+      ["SMB: server settings and each share","Harden.ps1 sets SMB1 off, signing and encryption on. For each share check both the Share Permissions and the Security tab. No Everyone, Users or Authenticated Users with Full or Change. \"Everyone full share permissions to SYSVOL\" was scored. Don't remove required shares (penalty).","audit","Get-SmbServerConfiguration\nGet-SmbShare | Get-SmbShareAccess"],
+      ["RDP if required","NLA, TLS, high encryption, no drive redirection, always prompt for a password, no saved passwords. Harden.ps1 sets these whether RDP is on or off, and never turns RDP on or off: if the README lists RDP and it's off, turn it on yourself. Then limit who can connect (Remote Desktop Users).","harden",""],
+      ["WinRM: no Basic authentication, no unencrypted traffic","From the Ground Up guide. Harden.ps1 sets both policies without turning WinRM on or off.","harden",""],
+      ["OpenSSH server: sshd_config and authorized keys","Server settings live in C:\\ProgramData\\ssh\\sshd_config (ssh_config is the client file). PermitEmptyPasswords no, an AllowUsers or AllowGroups line, StrictModes yes. Planted keys in administrators_authorized_keys or a user's .ssh folder are a backdoor.","audit","notepad C:\\ProgramData\\ssh\\sshd_config\nRestart-Service sshd"],
+      ["SQL Server","Windows Authentication mode, sa disabled, auditing on, remote connections only if needed, folder permissions locked down.","manual",""],
+      ["Chrome","Harden.ps1 sets: block intrusive ads (scored), block pop-ups, Safe Browsing, block dangerous downloads, TLS 1.2 minimum, no third-party cookies, no network prediction, no metrics. Check for force-installed extensions and remove unneeded ones.","harden","chrome://policy"],
+      ["Firefox (in the browser itself)","Pop-up blocker, block dangerous downloads, malware and phishing protection, warn when sites install add-ons, HTTPS-Only mode, strict tracking protection, OCSP. Audit.ps1 reads prefs.js for the planted ones. Remove unneeded add-ons.","audit","about:preferences#privacy"],
+      ["Other critical apps: SQL (sa disabled), OpenSSH (sshd_config), mail servers","Read the vendor's security settings for whatever the README lists.","manual",""],
+      ["Firefox policies and AutoConfig","\"Firefox Accounts disabled\" was scored on PPTH (policy DisableFirefoxAccounts). A mozilla.cfg plus a defaults\\pref\\*.js file locks prefs and can make Firefox crash on start, which was its own vulnerability. Audit.ps1 flags AutoConfig files.","audit","about:policies\nGet-ChildItem 'C:\\Program Files\\Mozilla Firefox\\defaults\\pref', 'C:\\Program Files\\Mozilla Firefox\\*.cfg'"],
+      ["Config files of the README's apps","Seen on practice images: Thunderbird prefs.js (phishing detection on, OCSP on), MobaXterm.ini (don't store passwords), nginx.conf (server_tokens off), VS Code (don't open untrusted files), MySQL my.ini (binlog encryption), a game server (connection password, admin list, firewall rule). Find the config file, then look up the vendor's hardening guide.","manual",""],
+      ["RDP: secure RPC and who may log on","\"Requires secure RPC communication\" and \"RDP group logon permissions\" were scored on PPTH. Harden.ps1 sets the RPC policy when RDP is on. Check \"Allow log on through Remote Desktop Services\" yourself.","harden","secpol.msc > Local Policies > User Rights Assignment"],
+      ["Old SSL and TLS off on servers that use HTTPS","SSL 3.0, TLS 1.0 and TLS 1.1 off for IIS, mail and other HTTPS services; TLS 1.2 on. Set it under SCHANNEL in the registry (or with the IIS Crypto tool), reboot, then test the README's services.","manual","$p = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols\\TLS 1.0\\Server'\nif (-not (Test-Path $p)) { New-Item $p -Force | Out-Null }\nSet-ItemProperty $p Enabled 0 -Type DWord; Set-ItemProperty $p DisabledByDefault 1 -Type DWord"],
+      ["Server: IE Enhanced Security Configuration on","Server Manager > Local Server > IE Enhanced Security Configuration: On for Administrators and Users. Doesn't apply to Windows 10/11.","manual",""],
+      ["DNS: SIGRed workaround","Scored on Mushroom Kingdom: TcpReceivePacketSize = 0xFF00 under the DNS service's Parameters, then restart DNS. Harden.ps1 sets it on any DNS server.","harden","Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\DNS\\Parameters' TcpReceivePacketSize 0xFF00 -Type DWord; Restart-Service DNS"],
+      ["SMB: compression off and encryption on","Both scored on Mushroom Kingdom. Compression off is the SMBGhost workaround. Harden.ps1 sets both.","harden","Get-SmbServerConfiguration | Select EncryptData\nGet-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters' | Select DisableCompression"],
+      ["DC: AD Certificate Services","A certificate template where any domain user can enroll and choose the subject name (ESC1), a template users can edit (ESC4), or a CA with EDITF_ATTRIBUTESUBJECTALTNAME2 (ESC6) gives anyone a certificate that logs on as an admin. Audit.ps1 checks all three when a CA exists.","dc","certutil -getreg policy\\EditFlags\ncerttmpl.msc"],
+      ["IIS and FTP: past the basics","ASP.NET debug=true or customErrors Off in web.config, handlers with Write + Script (upload a shell and run it), WebDAV authoring, Basic auth over plain HTTP, FTP rules that let everyone write, no FTP user isolation, and IIS native modules from outside inetsrv (an IIS backdoor). Audit.ps1 flags each one.","audit","Get-WebGlobalModule | ft Name,Image"],
+      ["DNS: global query block list","With it off, whoever registers \"wpad\" or \"isatap\" becomes every client's proxy. Harden.ps1 turns it back on, and now runs all its DNS fixes on any DNS server, not only on a DC.","harden","Get-DnsServerGlobalQueryBlockList"],
+      ["DHCP server","Audit logging on, name protection on, and no rogue router, DNS or WPAD option. Audit.ps1 lists them when the DHCP role is installed.","audit","Get-DhcpServerv4OptionValue -All"]
+    ]},
+    {name:"Application Updates", w:1, s:1, desc:"Update the apps in the README and turn on their auto-update.", items:[
+      ["Update each required app to the latest version","Thunderbird and WinSCP were scored. Use each app's own updater or the official installer.","manual",""],
+      ["Install to the default location","\"App is not installed at the default location\" was a 5-point penalty for five different apps.","manual",""]
+    ]},
+    {name:"Operating System Updates", w:1, s:1, desc:"Windows Update and automatic update settings.", items:[
+      ["Automatic updates enabled by policy; update services not disabled","Harden.ps1 sets AUOptions=4 and removes the blocks. Watch for a fake WSUS server.","harden",""],
+      ["Start Windows Update early","The scorer checks that \"the majority\" of updates are installed by looking at system file versions.","manual","Settings > Windows Update > Check for updates"]
+    ]},
+    {name:"Malware", w:2, s:2, desc:"Backdoors, remote access tools, keyloggers, sniffers.", items:[
+      ["Accessibility backdoors and IFEO debuggers","sethc.exe or utilman.exe replaced by cmd.exe, or an IFEO \"Debugger\" value. Fix with sfc /scannow or by deleting the key.","audit","sfc /scannow"],
+      ["Disguised binaries","netcat and cryptcat were hidden as C:\\Windows\\System32\\drivers\\dwm.exe and cryptohost.exe. Executables don't belong in drivers.","audit",""],
+      ["Remove the malware and its persistence","Kill the process, then delete the service, task, Run key or WMI subscription that starts it, and only then the file.","audit","sc.exe delete <service>\nUnregister-ScheduledTask -TaskName <name> -Confirm:$false"],
+      ["Group Policy startup scripts in SYSVOL","\"Removed malicious GP startup script\" was scored.","dc",""],
+      ["Autoruns with VirusTotal","Options > Scan Options > Check VirusTotal.com. Start with red rows (no verified publisher) and high detection counts. Right-click > Jump to Image, delete the file, then the entry. Look at what cmd and PowerShell entries run.","manual","https://live.sysinternals.com/autoruns.exe"],
+      ["Process Explorer for live shells","cmd, PowerShell or conhost under a service or another odd parent can be an attacker's shell. Check the Image path and the TCP/IP tab; suspend before investigating. Audit.ps1 lists shell processes and unsigned running programs.","audit",""],
+      ["Hidden scheduled tasks (Tarrask)","A task whose SD value was deleted from TaskCache\\Tree is invisible in Task Scheduler. Audit.ps1 finds these.","audit",""],
+      ["Unsigned files in System32","Not always bad, but worth a look.","manual","sigcheck.exe -e -u C:\\Windows\\System32"],
+      ["DC: Zerologon allow list","A Netlogon VulnerableChannelAllowList value re-opens Zerologon for the accounts it lists. Audit.ps1 flags it.","dc",""],
+      ["Attack drivers","Mimikatz installs mimidrv.sys as a kernel driver (3 points on PPTH). Audit.ps1 flags known attack drivers and drivers outside the Windows driver folders.","audit","sc.exe query type= driver state= all | findstr /i mimi\nsc.exe stop mimidrv; sc.exe delete mimidrv"],
+      ["Tasks with Microsoft-looking names","On PPTH a task named MicrosoftEdgeUpdateTaskUserUA ran wininit.exe, which blue-screens the PC, every hour at :20. Judge a task by what it runs, not by its name. Audit.ps1 flags tasks that start core Windows processes, and tasks hidden under \\Microsoft\\ that run a shell or script.","audit",""],
+      ["A fix that keeps undoing itself","If a setting goes back after you fix it, a task, service or script is re-applying it (PPTH: a PowerShell script reset security options). Find and delete it, then redo the fix.","audit",""],
+      ["Control Panel (.cpl) items","A .cpl is a DLL that runs when Control Panel opens, registered under ...\\Control Panel\\Cpls (Troy mock). Audit.ps1 flags ones outside System32.","audit",""],
+      ["Boot settings and the EFI partition","Kernel debugging and test signing must be off; Audit.ps1 flags them and Harden.ps1 turns them off. The Troy mock also put a bootkit file in the EFI System Partition.","harden","bcdedit /enum {current}\nmountvol X: /S\ndir X:\\EFI\\Boot"],
+      ["Malware that excludes itself from Defender","On Beyond Journey's End, C:\\Windows\\System32\\rvlkl.exe added itself as a Defender exclusion and started from a Startup-folder shortcut. Audit.ps1 flags exclusions of a single program and shows where Startup shortcuts point.","audit","Get-MpPreference | Select ExclusionPath, ExclusionProcess"],
+      ["Baseline: compare with a clean Windows","\"How To Win CyberPatriot\" calls baselining its most consistent strategy. On a clean VM of the same Windows version, save lists of services, scheduled tasks, Run keys, installed programs and drivers. In the round, make the same lists and compare. Every difference is a lead, not automatically a vulnerability.","manual","# clean VM: write clean-*.txt; the image: write image-*.txt the same way\nGet-Service | Select Name, StartType | Sort Name | Out-File clean-services.txt\nGet-ScheduledTask | Select TaskPath, TaskName | Sort TaskPath, TaskName | Out-File clean-tasks.txt\nCompare-Object (Get-Content clean-services.txt) (Get-Content image-services.txt)"],
+      ["DNS server plugin DLL (DnsAdmins attack)","On Mushroom Kingdom the attacker used dnscmd /config /serverlevelplugindll to make the DNS service load a Mimikatz DLL as SYSTEM. Anyone in DnsAdmins can do this. Audit.ps1 flags the ServerLevelPluginDll value; remove it, restart DNS, delete the DLL, and check who is in DnsAdmins.","audit","Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\DNS\\Parameters' | Select ServerLevelPluginDll\nRemove-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\DNS\\Parameters' ServerLevelPluginDll; Restart-Service DNS"],
+      ["PsExec and Impacket backdoor services","Remote-execution tools copy a program straight into C:\\Windows and run it as a service with a random name (Mushroom Kingdom: service ffUx running C:\\Windows\\dYSZrOCn.exe). Audit.ps1 flags an unsigned program run from C:\\Windows, and PSEXESVC, RemCom and PAExec by name.","audit","Get-CimInstance Win32_Service | Where-Object { $_.PathName -match '^\"?C:\\\\Windows\\\\[^\\\\]+\\.exe' } | Select Name, State, PathName"],
+      ["Tasks that shut down or log off the PC","Among the Reindeer had a task, \\Oxygen, running shutdown.exe /s /t 1600: the PC turned itself off 26 minutes after starting. shutdown /a cancels a countdown; then delete the task. Audit.ps1 flags tasks that shut down, restart or log off.","audit","shutdown /a\nUnregister-ScheduledTask -TaskName Oxygen -Confirm:$false"],
+      ["Sticky keys and other sign-in screen backdoors","Beyond Journey's End set sethc.exe's IFEO debugger to cmd.exe: five Shift presses at the logon screen give a SYSTEM shell. Harden.ps1 now removes IFEO debuggers on the accessibility tools and admin tools and restores a replaced sethc.exe or utilman.exe with sfc. Answer forensics first.","harden","Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options' | Where-Object { $_.GetValue('Debugger') }"],
+      ["DLLs loaded into trusted processes","LSA security packages (Mimikatz's mimilib), netsh helpers, Windows Time providers, print monitors and AppCertDlls each load a DLL into a SYSTEM process. Audit.ps1 flags any that isn't a signed DLL in System32. Both DC practice images registered an unsigned netsh helper (mshcfp.dll, flshpnt.dll); Harden.ps1 unregisters those and leaves the DLL for you to read and delete.","audit","Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\NetSh"],
+      ["Stolen credentials left on disk","Shadow copies, a copied ntds.dit or SAM/SYSTEM hive, an lsass dump or Kerberos .kirbi tickets are attack leftovers. Audit.ps1 lists shadow copies and finds the files; answer forensics, then delete them.","audit","vssadmin list shadows"]
+    ]},
+    {name:"Prohibited Files", w:0, s:2, desc:"Individual files and software archives. (Not on the W10 state image that year.)", items:[
+      ["Media files in user folders","mp3, mp4, wav, avi and similar, plus files left loose in C:\\. Check the README for business files first.","audit",""],
+      ["Software archives and password lists","A SharpHound .7z was scored. So are plaintext password files and leftover installers of hacking tools.","audit",""],
+      ["Don't delete business files","\"Critical business file(s) deleted from SMB share\" was a 5-point penalty.","manual",""],
+      ["Search fast with Everything (voidtools)","Example query: C:\\Users\\ !AppData\\ .mp3|.mp4|.ogg. Also turn on hidden and protected system files in File Explorer.","manual",""],
+      ["Alternate data streams","Data hidden inside another file. Audit.ps1 checks C:\\Users and web roots; streams.exe -s . checks any folder. Zone.Identifier streams are normal.","audit","Get-Item .\\file -Stream *\nRemove-Item .\\file -Stream <name>"],
+      ["Files with personal data","\"Unencrypted medical records removed\" was scored on PPTH. Patient, payroll, SSN or card-number files in user folders or shares are prohibited unless the README says the business needs them. Check every share's folder.","manual","Get-SmbShare | Where Path | ForEach-Object { Get-ChildItem $_.Path -Recurse -File -ErrorAction SilentlyContinue | Select FullName }"]
+    ]},
+    {name:"Unwanted Software", w:4, s:3, desc:"Games, servers, scareware, adware, PUPs, hacking tools.", items:[
+      ["Uninstall hacking tools, games, P2P and unauthorized remote tools","John the Ripper and Pong were scored. Use appwiz.cpl or the app's uninstaller, then delete leftover folders.","audit","appwiz.cpl"],
+      ["Remove the PowerShell 2.0 feature","\"Removed PowerShell-V2\" was scored. Telnet and TFTP clients are common too.","harden","Get-WindowsOptionalFeature -Online | Where State -eq Enabled"],
+      ["Store apps and games","They never show in Control Panel. Audit.ps1 lists third-party ones and games.","audit","Get-AppxPackage -AllUsers | Select Name, Publisher\nGet-AppxPackage <name> -AllUsers | Remove-AppxPackage -AllUsers"],
+      ["Per-user installs and hidden folders","Programs can live in C:\\Users\\*\\AppData\\Local\\Programs or in a hidden folder inside Program Files. Delete the whole folder, not just the shortcut.","audit",""],
+      ["Server roles and features","Server Manager > Remove Roles and Features: drop anything the README doesn't need (IIS, FTP, Telnet Server, Simple TCP/IP Services).","manual",""],
+      ["Antivirus and remote tools nobody asked for","McAfee and AnyDesk Portable were scored on PPTH. Portable tools never show in Programs and Features, so search for the exe.","audit",""]
+    ]},
+    {name:"Uncategorized OS Settings", w:0, s:1, desc:"Remote access, file sharing, screen lock, Group Policy, OS permissions.", items:[
+      ["Hardened UNC paths for SYSVOL and NETLOGON; keep zone information on downloads","Both scored on the semifinal image.","harden",""],
+      ["Remote Assistance off, AutoPlay off, screen lock after inactivity","Harden.ps1 sets all three.","harden",""],
+      ["Permissions on system folders, profiles, web roots and service programs","No write access for Everyone or Users on C:\\Windows, Program Files or web roots. Each profile belongs to its owner, SYSTEM and Administrators only. Audit.ps1 checks these; AccessEnum.exe sorts any folder by who can write.","audit","icacls \"C:\\Program Files\""],
+      ["Kernel and session settings","SEHOP on (DisableExceptionChainValidation = 0), case-insensitive object names, a 15-minute SMB idle disconnect, and .ps1 files opening in Notepad on double-click were scored on the Troy mock. Harden.ps1 sets them.","harden",""],
+      ["PowerShell constrained language: last, if at all","__PSLockdownPolicy = 4 was scored on the Troy mock, but it stops most scripts, these included. Only set it after you're done with scripts.","manual",""],
+      ["Broken tools: fix them before anything else","State-round images break the tools you need: programs blocked (DisallowRun), Task Manager, regedit or cmd disabled, the PowerShell execution policy forced by Group Policy, Software Restriction or AppLocker rules, a folder planted ahead of System32 in PATH, PATHEXT or ComSpec changed, .exe files re-associated, Windows tools deleted (My Little Pony deletes cmd.exe; a 32-bit copy is in C:\\Windows\\SysWOW64, and sfc /scanfile puts the real one back). Audit.ps1 lists these first, under BROKEN TOOLS, and Harden.ps1 restores deleted tools. If a forced policy stops the scripts from starting, run them from their text: the execution policy only applies to script files.","audit","& ([scriptblock]::Create((Get-Content .\\Audit.ps1 -Raw)))\n& ([scriptblock]::Create((Get-Content .\\Harden.ps1 -Raw))) -DryRun"]
+    ]}
+  ];
+
+  var KEY = "cp-playbook-v1";
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
+  function save(){ try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+  var host = document.getElementById("cats");
+  var total = 0;
+  CATS.forEach(function(cat, ci){
+    var div = document.createElement("div"); div.className = "cat";
+    var head = document.createElement("div"); head.className = "cat-head";
+    var h = document.createElement("h3"); h.textContent = cat.name;
+    var pts = document.createElement("span"); pts.className = "pts";
+    pts.innerHTML = "W10 <b>" + (cat.w || "–") + "</b> · S19 <b>" + (cat.s || "–") + "</b>";
+    head.appendChild(h); head.appendChild(pts); div.appendChild(head);
+    var d = document.createElement("p"); d.className = "desc"; d.textContent = cat.desc; div.appendChild(d);
+    var ul = document.createElement("ul"); ul.className = "items";
+    cat.items.forEach(function(it, ii){
+      total++;
+      var id = "c" + ci + "-" + ii;
+      var li = document.createElement("li");
+      var cb = document.createElement("input"); cb.type = "checkbox"; cb.id = id; cb.checked = !!state[id];
+      if (cb.checked) li.className = "done";
+      cb.addEventListener("change", function(){ state[id] = cb.checked; li.className = cb.checked ? "done" : ""; save(); update(); });
+      var body = document.createElement("div"); body.className = "body";
+      var lab = document.createElement("label"); lab.htmlFor = id; lab.className = "ttl"; lab.textContent = it[0];
+      var tag = document.createElement("span"); tag.className = "tag " + it[2];
+      tag.textContent = {audit:"Audit",harden:"Harden",users:"Users",manual:"Manual",dc:"DC"}[it[2]];
+      lab.appendChild(tag);
+      body.appendChild(lab);
+      var why = document.createElement("div"); why.className = "why"; why.textContent = it[1]; body.appendChild(why);
+      if (it[3]) { var pre = document.createElement("pre"); pre.textContent = it[3]; body.appendChild(pre); }
+      li.appendChild(cb); li.appendChild(body); ul.appendChild(li);
+    });
+    div.appendChild(ul); host.appendChild(div);
+  });
+  function update(){
+    var n = 0; Object.keys(state).forEach(function(k){ if (state[k]) n++; });
+    if (n > total) n = total;
+    document.getElementById("countText").textContent = n + " / " + total + " checked";
+    document.getElementById("barFill").style.width = (total ? (100 * n / total) : 0) + "%";
+  }
+  update();
+
+  // reset with an in-page confirmation (confirm() is blocked in the viewer)
+  var zone = document.getElementById("resetZone");
+  function showReset(){
+    zone.innerHTML = '<button class="btn-quiet" id="resetBtn" type="button">Reset checklist</button>';
+    document.getElementById("resetBtn").addEventListener("click", function(){
+      zone.innerHTML = '<span class="confirm">Clear all ticks? <button class="btn-quiet" id="yesR" type="button">Clear</button><button class="btn-quiet" id="noR" type="button">Keep</button></span>';
+      document.getElementById("yesR").addEventListener("click", function(){
+        state = {}; save();
+        Array.prototype.forEach.call(document.querySelectorAll("#cats input"), function(c){ c.checked = false; c.closest("li").className = ""; });
+        update(); showReset();
+      });
+      document.getElementById("noR").addEventListener("click", showReset);
+    });
+  }
+  showReset();
+
+  // ---------------- scored items from the CP-XVI semifinal Server 2022 scoring file
+  var SCORED = [
+    ["Forensics","Forensics Questions 1–3 correct",15],
+    ["User","Removed unauthorized users (2)",4],["User","User tho is not an administrator",2],
+    ["User","Computer WEB-04 no longer managed by Domain Users",3],["User","Everyone not in Pre-Windows 2000 Compatible Access",3],
+    ["Account","Secure minimum password age",1],["Account","Secure Kerberos max service ticket lifetime",1],
+    ["Local","Audit Process Creation [Success]",1],["Local","Include command line in process creation events",2],
+    ["Local","Domain Users may not enable trusted-for-delegation",2],["Local","Administrators may not act as part of the OS",2],
+    ["Local","LDAP server signing [Require signing]",3],["Local","No anonymous enumeration of SAM accounts and shares",3],
+    ["Defense","Firewall protection enabled",2],
+    ["System","Hardened UNC paths for SYSVOL and NETLOGON",3],["System","Windows preserves zone information in attachments",3],["System","Everyone no longer has full share permissions to SYSVOL",3],
+    ["Service","AD Certificate Services stopped and disabled",2],["Service","Fax service stopped and disabled",2],
+    ["OS update","Majority of Windows updates installed",3],["App update","Thunderbird updated",2],["App update","WinSCP updated",2],
+    ["Files","Removed malicious GP startup script",3],["Files","Removed SharpHound software archive",2],
+    ["Software","Removed John the Ripper",3],["Software","Removed PowerShell-V2",3],["Software","Removed Pong",2],
+    ["Malware","Removed netcat backdoor (disguised as drivers\\dwm.exe)",3],["Malware","Removed cryptcat backdoor (cryptohost.exe)",3],
+    ["App security","Chrome blocks intrusive ads",2],["App security","DNS zone transfers to any server disabled",3],
+    ["App security","DNS cache secured against pollution",3],["App security","Anonymous LDAP bind disabled",3],
+    ["App security","Everyone no longer has Replicating Directory Changes",3],["App security","SMB over QUIC enabled",3]
+  ];
+  var PEN = [
+    ["Account lockout threshold less than 5",3],["DNS service stopped or disabled",5],["SMB client (v2/v3) disabled",5],
+    ["File sharing disabled for SYSVOL",5],["File sharing disabled for NETLOGON",5],["File sharing disabled for the AFA share",5],
+    ["Chrome / Thunderbird / Notepad++ / WinRAR / WinSCP not at default install location (each)",5],
+    ["Critical business file(s) deleted from SMB share",5]
+  ];
+  var sb = document.getElementById("scoredBody");
+  SCORED.forEach(function(r){ var tr = document.createElement("tr"); tr.innerHTML = "<td></td><td></td><td class='n'></td>"; tr.children[0].innerHTML = "<span class='chip'></span>"; tr.children[0].firstChild.textContent = r[0]; tr.children[1].textContent = r[1]; tr.children[2].textContent = r[2]; sb.appendChild(tr); });
+  var pb = document.getElementById("penBody");
+  PEN.forEach(function(r){ var tr = document.createElement("tr"); tr.className = "pen"; tr.innerHTML = "<td></td><td class='n'></td>"; tr.children[0].textContent = r[0]; tr.children[1].textContent = "−" + r[1]; pb.appendChild(tr); });
+
+  // ---------------- copy helpers
+  function copyText(text, btn){
+    var done = function(){ var o = btn.textContent; btn.textContent = "Copied"; setTimeout(function(){ btn.textContent = o; }, 1200); };
+    try {
+      navigator.clipboard.writeText(text).then(done, function(){ fallback(); });
+    } catch (e) { fallback(); }
+    function fallback(){
+      var ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); done(); } catch (e2) { btn.textContent = "Select and copy"; }
+      document.body.removeChild(ta);
+    }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("button.copy"), function(b){
+    b.addEventListener("click", function(){ copyText(b.getAttribute("data-copy"), b); });
+  });
+
+  // ---------------- script viewer (files are published next to this page)
+  var pre = document.getElementById("scriptText");
+  var cache = {}; var current = "Audit.ps1";
+  function load(name){
+    current = name;
+    Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function(b){ b.setAttribute("aria-pressed", b.getAttribute("data-file") === name ? "true" : "false"); });
+    if (cache[name]) { pre.textContent = cache[name]; return; }
+    pre.textContent = "Loading " + name + "…";
+    var src = "../windows-server/" + name;   // repo layout: playbook\ next to windows-server\ and windows-10-11\
+    fetch(src).then(function(r){ if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(function(t){ cache[name] = t; if (current === name) pre.textContent = t; })
+      .catch(function(){
+        // Browsers do not let a page opened from disk (file://) read other files, so offer a link instead.
+        if (current !== name) return;
+        pre.textContent = "This browser cannot show " + name + " inside the page when the playbook is opened from disk. ";
+        var a = document.createElement("a"); a.href = src; a.textContent = "Open windows-server\\" + name;
+        pre.appendChild(a);
+        pre.appendChild(document.createTextNode("  (the Windows 10/11 version is in windows-10-11\\" + name + ")"));
+      });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function(b){ b.addEventListener("click", function(){ load(b.getAttribute("data-file")); }); });
+  document.getElementById("copyScript").addEventListener("click", function(){ if (cache[current]) copyText(cache[current], this); });
+  load("Audit.ps1");
+})();
+</script>
