@@ -325,6 +325,9 @@ critical service or an authorized user, keep the scored defaults, fail closed wh
 - Package CI checks only what is cheap: CRLF (existing), ASCII, the Sysnative switch, powershell.exe and fltmc from `CP_SYS`, the network-drive check, `DisableDelayedExpansion`, and no cd/pushd. Running the launcher itself in CI is not possible (it is an interactive menu with a UAC prompt). Why: owner asked for cheap checks only.
 - Not tested on a real 32-bit parent or a real mapped drive / VMware shared folder yet (add to section 6).
 
+**Harden.ps1 (found by CI in round 2)**
+- The three `Get-MpPreference` calls that read Defender exclusions now use `-ErrorAction SilentlyContinue`. Why: one CI run failed when Defender's WMI provider answered 0x800106ba (Defender half-off, as after re-enabling it by policy). The GitHub shell's `Stop` preference turned that into a stop of the whole dry run. On an image with Defender half-off, Harden already says "REBOOT, then run Harden.ps1 again", and with no answer there is simply no exclusion to review.
+
 ### Tested in round 2
 
 - `tests\test-readme.ps1` on this PC (Windows PowerShell 5.1, `-OutDir` in a temp folder, offline): 321 passed, 0 failed.
