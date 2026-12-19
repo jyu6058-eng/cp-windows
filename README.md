@@ -75,12 +75,16 @@ cannot be used, R asks you to type the file's path.
 - The **Authorized Administrators** and **Authorized Users** lists (or `[admins]` / `[users]`), with the same
   rules as Users.ps1: "(you)" marks you, lines starting with "password" are dropped, notes in parentheses are
   skipped, and "Authorized Administrators and Users" is a section title, not a header. `DOMAIN\name` and
-  `name@domain` become `name`, with a warning.
+  `name@domain` become `name`, with a warning; the full name is kept in `qualifiedNames` in the JSON, and
+  `Users.ps1 -Readme` stops if that domain is not this computer's.
 - The **critical services**. Lines under a "Critical Services" heading are *listed*. Service words anywhere else
   in the text (Remote Desktop, file sharing, IIS, FTP, DNS, DHCP, Active Directory, printing, SSH, SQL, WinRM,
   mail, SNMP) are only *mentioned*. Both are turned into the names Harden knows: RDP, SMB, IIS, FTP, DNS, DHCP,
-  AD, Print, SSH, SQL, WinRM, SNMP, SMTP.
-- It never writes a password. A name that contains a password word (`jdoe password Summer1`) is dropped.
+  AD, Print, SSH, SQL, WinRM, SNMP, SMTP. A line that says a service is *not* needed (`DNS is not required`,
+  `no longer used`) adds nothing, with a warning. That is never a reason to disable it: read the README.
+- It never writes or shows a password. A line with "password" anywhere in it is never a name or a service.
+  After `Password:` alone on a line, the next line (the password) is dropped too, unless it is a heading (then a
+  warning says that record is incomplete). `jdoe - password: X` keeps `jdoe`.
 
 **Results** (on the Desktop): `readme-parsed-users.txt` (the lists in Users.ps1's `-ListFile` format) and
 `readme-parsed.json` (for the scripts and the other team tools, see [docs/REVIEW.md](docs/REVIEW.md)). Old copies
@@ -94,7 +98,9 @@ the page is run and the page is not saved. With no (or when offline): open the R
 **Ctrl+S**, save it as `.html`, and type that path when R asks.
 
 **Fail closed.** It stops and saves nothing (exit code 2) when there is no "Authorized Administrators" header,
-no admin names, two README files that give different lists (type the right path), or a web page that redirects.
+no admin names, no "Authorized Users" header, a name under both lists, two README entries that become the same
+logon name (`NEBULA\bob` and `OTHER\bob`), two README files that give different lists (type the right path), or a
+web page that redirects.
 It stops with exit code 3 when no README is found or the web page was not read. Menu 2 and 3 then use the Notepad
 list as before. A new R always forgets the previous README and critical services first. `Users.ps1 -Readme`
 reads the README again every time it runs, and stops with "Nothing was changed" if that fails.
@@ -102,13 +108,9 @@ reads the README again every time it runs, and stops with "Nothing was changed" 
 **Always check the parsed lists against the README.** R prints what it read and asks
 `Did you check the lists above against the README, and are they right? [y/N]`. Only a yes makes menu 2-5 use it.
 Compare every name, in both directions. Known cases it still gets wrong:
-- A README with **no Authorized Users list** gives an empty users list with a warning, not a stop. Users.ps1
-  would then offer to remove every other account.
-- A password on its own line after `Password:`, or on the same line as the name (`jdoe - password: X`,
-  `jdoe<Tab>Summer1!`), can become an account name (and then shows up in the results), or make the reader
-  drop that user.
-- A line under Critical Services with a password in it, or with "not" in it (`DNS is not required`), is still
-  taken as a listed service.
+- A password on the name's line with no word "password" (`jdoe<Tab>Summer1!`) becomes a 2-word name.
+- `jdoe password Summer1` (no `-`, `:` or `,` between name and password) drops `jdoe` (with a warning), so
+  Users.ps1 may offer to remove that account: answer N.
 - A web README built by JavaScript, or one that forwards with a meta refresh, fails with "no Authorized
   Administrators header". Save it with Ctrl+S and type the path.
 

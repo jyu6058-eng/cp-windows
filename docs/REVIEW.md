@@ -6,8 +6,9 @@ on purpose, and what still has to be tested on a Server 2022 practice image.
 
 - Scope: `windows-server\`, `START-HERE.ps1`, `tests\`, the CI workflow, `README.md`. Only Windows Server 2022
   matters now; `windows-10-11\` was not changed in this round (it has separate, uncommitted edits by others).
-- Status: branch `review-fixes`, not merged. The last CI run that passed (Server 2022 VM: plant, Audit, Users,
-  Harden, 317 checks in `tests\verify.ps1`) was on the published version. These changes have not been through CI yet.
+- Status: round 1 on branch `review-fixes` (a138779); round 2 (section 8: codex's fixtures, qualified names,
+  the `-CriticalService` CI step) on the pull request "Server 2022: read the README automatically, plus review
+  fixes". The CI result of that pull request is in its checks.
 - Rule used for every decision: do not break a README critical service or an authorized user (the scoring engine
   takes points off for that), keep the scored competition defaults, and fail closed when unsure.
 
@@ -165,6 +166,7 @@ windows-server\Read-Readme.ps1 [-Path <file.html|.htm|.txt|.url|.lnk>] [-OutDir 
   writes   : readme-parsed-users.txt  Users.ps1 -ListFile format: [admins] / [users], "(you)" kept, never a password
              readme-parsed.json       UTF-8, no BOM
   exit     : 0 read | 2 stopped to be safe (no "Authorized Administrators" header, no admins,
+             no "Authorized Users" header, a name under both lists, two entries for one logon name,
              README files that disagree, a web redirect) | 3 no README found, or the web README was not read
 ```
 
@@ -176,6 +178,7 @@ windows-server\Read-Readme.ps1 [-Path <file.html|.htm|.txt|.url|.lnk>] [-OutDir 
   "you": "name or null",
   "admins": ["..."],
   "users": ["..."],
+  "qualifiedNames": { "lantern.lead": "NEBULA\\lantern.lead" },
   "criticalServices": [ { "name": "RDP", "how": "listed | mentioned" } ],
   "warnings": ["..."]
 }
@@ -196,10 +199,14 @@ Differences from what we first announced (please adjust your side, or tell us wh
 | `Users.ps1 -Readme` only | adds `-AllowOnline` (only with `-Readme`) | otherwise Users.ps1 could never read a competition web README |
 | `-SkipDomainGpo` = GPO files in SYSVOL | also the default GPOs' AD settings (status, links, WMI filter, permissions) | those also change which policy every computer gets; needs the owner's OK |
 
-Other behaviour to match: names with a password word are dropped; `DOMAIN\name` and `name@domain` become the logon
-name with a warning; an admin listed again as a user stays an admin with a warning; a warning is added when
-"(you)" is not the running account; services found only in the text are `mentioned`. `tests\readme-samples\` is
-there for cross-testing.
+Other behaviour to match: a line with a password word anywhere is never a name or a service and is never shown
+("name - password: X" keeps the name); after `Password:` alone the next line is dropped unless it is a heading;
+`DOMAIN\name` and `name@domain` become the logon name with a warning and the full name goes into `qualifiedNames`
+(`name@corp.example.com` -> `corp.example.com\name`); a name under both lists is exit 2 (round 2; it used to stay
+an admin); a negative service line ("DNS is not required") adds nothing; a warning is added when "(you)" is not
+the running account; services found only in the text are `mentioned`. `tests\readme-samples\` (with codex's
+fixtures in `tests\readme-samples\codex\`) is there for cross-testing. `schema` stays 1: `qualifiedNames` is a new
+field, and a reader that does not know it can ignore it.
 
 ## 4. Deliberately not changed (competition scoring vs production)
 
@@ -231,7 +238,7 @@ binding on a DC. With WinRM critical, the service-side AllowBasic / AllowUnencry
 
 ## 5. Known gaps (not fixed in this round)
 
-- Read-Readme.ps1 still gets five synthetic cases wrong (the fixtures in jyu6058-eng/windows-server-2022 `tests/readme/fixtures` at 4bdccbb, re-checked in this round). These are the gaps we told codex we would fix:
+- FIXED in round 2 (section 8), kept here for the record: Read-Readme.ps1 got five synthetic cases wrong (the fixtures in jyu6058-eng/windows-server-2022 `tests/readme/fixtures` at 4bdccbb). These are the gaps we told codex we would fix:
   1. `Password:` alone on a line: the next line (the password) becomes an admin name and is written to both result files and the console.
   2. `orbit.reader - password: X`: the whole line is dropped, so that user is missing and Users.ps1 would offer to remove the account.
   3. A password line under Critical Services becomes a "service", and the password shows in the JSON and the console.
@@ -246,7 +253,7 @@ binding on a DC. With WinRM critical, the service-side AllowBasic / AllowUnencry
 - A web README built by JavaScript or forwarded by a meta refresh fails with exit 2 instead of a redirect message.
 - `windows-10-11\Audit.ps1` (others' uncommitted edit) uses `-HidePasswords` with plaintext by default: the opposite of the server default.
 - The owner should confirm the wider `-SkipDomainGpo` scope (section 3).
-- CI never runs `-CriticalService`, `-SkipDomainGpo`, `-Production` or `-DisableInstead`, and the runner is not a DC and has no ADCS. Suggested next step: `Harden.ps1 -DryRun -CriticalService RDP,SMB,Print,WinRM,SQL` expecting `kept for README critical service` lines and no FAILED.
+- CI never runs `-SkipDomainGpo`, `-Production` or `-DisableInstead`, and the runner is not a DC and has no ADCS. (`Harden.ps1 -DryRun -CriticalService RDP,SMB,Print,WinRM,SQL` runs in CI since round 2.)
 - Optional `verify.ps1` assertions suggested by the fixers: the Audit report has no planted `Plain!Text1`; protected ACLs on the report, password file and backup; EnableMDNS=0; CWDIllegalInDllSearch=2; the two ASR rules in Audit mode; a planted REG_SZ becomes REG_DWORD; a planted `**del.` entry is removed; a bare-name exclusion is kept.
 - The interface differences in section 3 still have to be sent to codex, Carbon and Neon.
 
@@ -273,3 +280,64 @@ Take a snapshot first. Do each on a member server and on a domain controller ima
 - The new CI step code: parsed with the PS 5.1 parser; the download check run against the working tree (passes, lists the one allowed call) and against 13 bad variants (all fail).
 - PS 5.1 parse check of every changed `.ps1`; CRLF and ASCII checks on the scripts.
 - Not run on purpose (they change the computer they run on): Harden.ps1, Audit.ps1, Users.ps1, START-HERE, `tests\verify.ps1`, `-AllowOnline`.
+
+## 8. Round 2: codex's fixtures, qualified names, CI for critical services
+
+Scope: Windows Server 2022 only (`windows-10-11\` not touched). Same rule as round 1: never break a README
+critical service or an authorized user, keep the scored defaults, fail closed when unsure.
+
+### Decisions and why
+
+**Read-Readme.ps1**
+- codex's fixtures are copied unchanged (names and bytes) into `tests\readme-samples\codex\`. Why: the owner asked for them, and byte-for-byte copies keep the cross-test honest (CRLF, UTF-8 e-acute).
+- `Password:` alone on a line (also `pwd =`, `passphrase:`): the next non-blank line is the password and is dropped (never a name, never a service, never shown). If that next line is a heading or a list header, it is NOT swallowed: the heading is read normally and a warning says the record is incomplete. Also when `Password:` is the last line. Why: codex gap 1; dropping a heading would lose the users list after it.
+- `name - password: X` keeps `name`. The separator may be any dash (hyphen, en or em dash), `|`, `,`, `;`, `:` or `=`; `name (password: X)` keeps `name` too. With only a space (`jdoe password Summer1`) the line is still dropped with a warning, as in round 1. Why: codex gap 2; without a separator the name and the password cannot be told apart safely, and the y/N prompt in Users.ps1 is the guard for that case.
+- A line with "password" ANYWHERE in it (also `pwd`, `pw`, `secret`, `passphrase`; `pass` alone is not enough, so `passmore` stays a name) is never a name (except the rule above) or a service, and is never echoed in any warning, message or file. In scenario prose the unit is the sentence, not the line: HTML makes a whole paragraph one line, and the official CCS README has "password protected" and "IIS" in the same paragraph. Why: codex gap 3, without losing the IIS mention in the real README.
+- Negative service statements add nothing: under Critical Services a part with `not`, `n't`, `no longer`, `never`, `unnecessary`, `unneeded` or `no need` is skipped with a warning ("DNS NOT added as a critical service. That alone does not mean it may be disabled"). In prose the same is done per clause (`FTP is no longer used, but the web server must stay` -> IIS only). A protecting statement (`do not disable DNS`, `must not be stopped`, `never remove`) is a normal listing. Why: codex gap 4; and "do not disable X" is the opposite of "X is not needed", so dropping it would remove protection from a critical service.
+- Nothing is ever marked "may be disabled": there is no such field, and Harden only gets the services a human confirmed. Why: a negative sentence alone never authorizes disabling a service.
+- No "Authorized Users" header: exit 2 (was exit 0 with a warning). Why: codex gap 5; an empty users list makes Users.ps1 offer to remove every other account.
+- A name under both Authorized Administrators and Authorized Users: exit 2 (was: kept as an admin, with a warning). `h-admin-also-user.htm` now expects exit 2. Why: owner decision in the task; which list is right is a human decision, and Users.ps1 then changes nothing.
+- Two README entries that become the same logon name (`NEBULA\bob` and `OTHER\bob`, or `bob` and `NEBULA\bob`): exit 2. The same entry twice is fine. Why: Users.ps1 compares logon names and could not tell them apart.
+- Any README file with one of these three stops makes the whole run stop, even when another README file on the Desktop looks fine. Why: fail closed; the student passes the right file with `-Path`.
+- `qualifiedNames` in readme-parsed.json: bare name -> `DOMAIN\name`, only for names written with a domain; `name@corp.example.com` becomes `corp.example.com\name`. `admins` / `users` and the list file stay bare SAM names. `schema` stays 1 (new field only). Why: the owner asked for it; other tools keep working.
+- Two README files that differ only in the domain of a name now count as different lists (exit 2). Why: they are different accounts.
+- Web: unchanged rules (opt-in, HTTPS, no credentials, `-MaximumRedirection 0`, `-UseBasicParsing`, no `-OutFile`). Tests now prove exactly one request per README (also on a redirect: no follow-up request) and none without `-AllowOnline`. Why: codex item h.
+
+**Users.ps1 -Readme**
+- After Read-Readme succeeds, it reads `qualifiedNames` and runs `Test-ReadmeIdentity` (defined in Read-Readme.ps1, so it can be tested offline) before the first prompt. Exit 2 and "Nothing was changed" when:
+  - a name is under both lists (again, in case an older reader is used);
+  - a README domain is not this computer's domain: allowed are the DNS domain, its first label, and the NetBIOS name (from `Get-ADDomain` on a DC, else the `Win32_NTDomain` entry of the computer's own forest); a workgroup server allows none. Why: the README is for another domain, or another computer.
+  - on a member server, a README domain account `NEBULA\bob` has a LOCAL account `bob` of the same name. Why: Users.ps1 manages local accounts on a member server and would treat local `bob` as the README's domain account.
+  - on a DC, the README names `DCNAME\bob` (a local account of the DC). Why: a DC has no local accounts, so that name would silently become the domain account `bob`. This is how we read "a collision with a local account of the same name on a DC"; if the owner meant something else, say so.
+- On a member server, README domain accounts without a local twin are never offered for creation as local accounts (a yellow line says to check them on the DC). Why: creating local `bob` for `NEBULA\bob` would be wrong.
+- If the NetBIOS name cannot be found and differs from the first DNS label, Users.ps1 stops. Why: fail closed.
+
+**CI (`.github/workflows/windows-script-test.yml`)**
+- New server step: `Harden.ps1 -DryRun -CriticalService RDP,SMB,Print,WinRM,SQL`. The snapshot must not change, the run must reach "Next steps", the five services must be taken, `kept for README critical service` lines must appear for RDP, SMB, WinRM and SQL, and no FAILED. Print has no kept line on a member server (the Spooler is only disabled on a DC), so it is not required. Why: round 1 suggestion; this path had never run in CI.
+- New server step: `Users.ps1 -Readme <fixture> -Apply` on codex's `qualified`, `ambiguous` and `incomplete` READMEs, with every prompt answered "n". Each must exit 2, say why and "Nothing was changed", show no y/N prompt, print no CANARY_ marker, and leave the snapshot unchanged. Why: proves Users.ps1 stops before any edit (the GitHub runner is a workgroup server, so `NEBULA\` is a domain mismatch).
+- Package job download check now scans every `.ps1`/`.psm1` in the repository (tests and images too), allows only `Invoke-WebRequest` inside `Get-WebReadme` in `windows-server\Read-Readme.ps1` (matched by path), and fails unless exactly one such call exists. More .NET download methods are banned. Why: the owner asked that the only download be in Read-Readme.ps1.
+- The server job also uploads `C:\ProgramData\CP-Backup-*`. `images\collect.py` collects `CP-Backup-*` from `C:\ProgramData` as well. Why: Harden's fallback folder when there is no Desktop (e.g. SYSTEM on practice images).
+
+### Tested in round 2
+
+- `tests\test-readme.ps1` on this PC (Windows PowerShell 5.1, `-OutDir` in a temp folder, offline): 321 passed, 0 failed.
+- Read-Readme.ps1 on every codex fixture with `-Path` and a temp `-OutDir`: results as in the table below; no CANARY_ marker in any output.
+- PS 5.1 parse check of every `.ps1` and of every CI `run:` block; the download check run against the working tree.
+- Not run here (owner's PC): Harden.ps1, Audit.ps1, Users.ps1, START-HERE, `-AllowOnline`. Those run only in CI.
+
+| codex fixture | exit | admins / users | critical services |
+|---|---|---|---|
+| `ccs\Desktop\Scenario README.html` | 0 | lantern.ops (you) / orbit.reader | listed Print, DNS; mentioned FTP |
+| `shortcuts\Local scenario.url.in` (pointed at the ccs README) | 0 | same, sourceKind url-file | same |
+| `shortcuts\Remote scenario.url` | 3 (not read without `-AllowOnline`) | - | - |
+| `lists\Documents\README.txt` | 0 | lantern.lead (you) / orbit.viewer | listed SSH; DNS not added (warning) |
+| `qualified\README.txt` | 0 | lantern.lead / etoile.reader (e-acute), qualifiedNames NEBULA\ | listed DNS |
+| `redaction\README.txt` | 0 | lantern.lead / orbit.viewer | none (the password line is skipped, not shown) |
+| `incomplete\README.txt` | 2 | - | - |
+| `ambiguous\README.txt` | 2 | - | - |
+
+### Still open after round 2
+
+- The interface changes (exit 2 for a name under both lists, `qualifiedNames`) have to be sent to codex, Carbon and Neon.
+- `jdoe<Tab>Summer1!` (a password with no keyword) still becomes a 2-word name; `jdoe password Summer1` still drops `jdoe`.
+- The NetBIOS lookup on a member server (`Win32_NTDomain`) and the DC checks have not run on a real domain; only on the workgroup CI runner and in offline tests.

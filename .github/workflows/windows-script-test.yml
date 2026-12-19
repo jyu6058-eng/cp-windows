@@ -63,6 +63,29 @@ jobs:
           "dry-run lines: $(@(Get-Content out\harden-dryrun.txt | Where-Object { $_ -match 'would' }).Count)"
           $global:LASTEXITCODE = 0
 
+      - name: Harden.ps1 -DryRun -CriticalService RDP,SMB,Print,WinRM,SQL keeps those services and changes nothing
+        run: |
+          # The README critical-service path: every setting Harden skips for a service says "kept for README critical service".
+          Set-ExecutionPolicy -Scope Process Bypass -Force
+          .\tests\snapshot.ps1 -Out out\snap-pre-crit.txt
+          $global:LASTEXITCODE = 0
+          & .\windows-server\Harden.ps1 -DryRun -CriticalService RDP,SMB,Print,WinRM,SQL 6>&1 | Tee-Object -FilePath out\harden-dryrun-crit.txt | Out-Null
+          $hc = $LASTEXITCODE
+          .\tests\snapshot.ps1 -Out out\snap-post-crit.txt
+          $d = @(Compare-Object (Get-Content out\snap-pre-crit.txt) (Get-Content out\snap-post-crit.txt))
+          if ($d.Count) { $d | Select-Object -First 20 | Format-Table -AutoSize | Out-String | Write-Host; throw "Harden.ps1 -DryRun -CriticalService changed $($d.Count) snapshot lines" }
+          $log = @(Get-Content out\harden-dryrun-crit.txt)
+          # Harden has no exit code of its own at the end ($LASTEXITCODE is the last tool it ran); exit 1 = it stopped early.
+          if ($hc -eq 1 -or -not ($log -match 'Next steps')) { throw "Harden.ps1 -DryRun -CriticalService did not run to the end (exit code $hc)" }
+          if (-not ($log -match 'README critical services: RDP, SMB, Print, SQL, WinRM')) { throw 'Harden did not take the five critical services' }
+          $kept = @($log -match 'kept for README critical service')
+          "kept lines: $($kept.Count)"; $kept
+          foreach ($svc in 'RDP', 'SMB', 'WinRM', 'SQL') { if (-not ($kept -match "kept for README critical service ${svc}:")) { throw "no 'kept for README critical service $svc' line" } }
+          if ($log -match 'FAILED') { $log -match 'FAILED'; throw 'Harden.ps1 -DryRun -CriticalService printed FAILED' }
+          if (-not ($log -match 'DRY RUN')) { throw 'not a dry run?' }
+          'Dry run with critical services changed nothing.'
+          $global:LASTEXITCODE = 0
+
       - name: Read-Readme.ps1 offline tests (tests/test-readme.ps1 must pass)
         run: |
           # Offline only: sample READMEs in tests\readme-samples, no Desktop search, no -AllowOnline, a fake Invoke-WebRequest.
@@ -85,6 +108,37 @@ jobs:
           if (-not ($log -match '^Dry run: nothing changed')) { throw 'Users.ps1 -Readme dry run did not reach its end' }
           if ($log -match 'not-a-real-password|also-not-real') { throw 'A password from the README was printed' }
           'Dry run changed nothing.'
+          $global:LASTEXITCODE = 0
+
+      - name: Users.ps1 -Readme stops before any change on unsafe READMEs (codex fixtures)
+        run: |
+          # qualified: NEBULA\ names on this workgroup runner (domain mismatch); ambiguous: a name under both lists;
+          # incomplete: no Authorized Users header. Each must stop with "Nothing was changed" and change nothing.
+          Set-ExecutionPolicy -Scope Process Bypass -Force
+          # -Apply, so a missing stop would show as a y/N prompt: answer every prompt "n" and fail the step below.
+          function global:Read-Host { param([string]$Prompt) Write-Host "$Prompt -> n (CI)"; 'n' }
+          $cx = "$PWD\tests\readme-samples\codex"
+          $runs = @(
+            @{ Name = 'qualified';  File = "$cx\qualified\README.txt";  Code = 2; Says = 'The README names NEBULA\lantern.lead, but this computer' }
+            @{ Name = 'ambiguous';  File = "$cx\ambiguous\README.txt";  Code = 2; Says = 'orbit.viewer is listed under both' }
+            @{ Name = 'incomplete'; File = "$cx\incomplete\README.txt"; Code = 2; Says = 'No "Authorized Users" header' }
+          )
+          foreach ($r in $runs) {
+            .\tests\snapshot.ps1 -Out "out\snap-pre-users-$($r.Name).txt"
+            $global:LASTEXITCODE = 0
+            & .\windows-server\Users.ps1 -Readme $r.File -Apply 6>&1 | Tee-Object -FilePath "out\users-readme-$($r.Name).txt"
+            $code = $LASTEXITCODE
+            .\tests\snapshot.ps1 -Out "out\snap-post-users-$($r.Name).txt"
+            $d = @(Compare-Object (Get-Content "out\snap-pre-users-$($r.Name).txt") (Get-Content "out\snap-post-users-$($r.Name).txt"))
+            if ($d.Count) { $d | Select-Object -First 20 | Format-Table -AutoSize | Out-String | Write-Host; throw "Users.ps1 -Readme ($($r.Name)) changed $($d.Count) snapshot lines" }
+            $log = (Get-Content "out\users-readme-$($r.Name).txt") -join "`n"
+            if ($code -ne $r.Code) { throw "Users.ps1 -Readme ($($r.Name)) exited with $code, expected $($r.Code)" }
+            if (-not $log.Contains($r.Says)) { throw "Users.ps1 -Readme ($($r.Name)) did not say: $($r.Says)" }
+            if ($log -notmatch 'Nothing was changed') { throw "Users.ps1 -Readme ($($r.Name)) did not say 'Nothing was changed'" }
+            if ($log -match '\[y/N\]') { throw "Users.ps1 -Readme ($($r.Name)) got as far as a y/N prompt" }
+            if ($log -match 'CANARY_') { throw "A CANARY_ marker was printed ($($r.Name))" }
+            "$($r.Name): stopped with exit $code, nothing changed"
+          }
           $global:LASTEXITCODE = 0
 
       - name: Users.ps1 dry run, then -Apply -ResetPasswords
@@ -126,6 +180,7 @@ jobs:
         if: always()
         run: |
           Copy-Item "$([Environment]::GetFolderPath('Desktop'))\CP-*" out\ -Recurse -Force -ErrorAction SilentlyContinue
+          Copy-Item "$env:ProgramData\CP-Backup-*" out\ -Recurse -Force -ErrorAction SilentlyContinue   # Harden's fallback with no Desktop
           $global:LASTEXITCODE = 0
 
       - uses: actions/upload-artifact@v4
@@ -239,7 +294,9 @@ jobs:
           $banned = 'Invoke-WebRequest', 'iwr', 'Invoke-RestMethod', 'irm', 'curl', 'wget', 'Start-BitsTransfer', 'Install-Module', 'Install-Package', 'Install-PackageProvider', 'Save-Module'
           $notAllowed = 'OutFile', 'Credential', 'UseDefaultCredentials', 'ProxyCredential', 'ProxyUseDefaultCredentials'
           $hits = @(); $allowed = @()
-          foreach ($f in @(Get-ChildItem windows-10-11, windows-server -Filter *.ps1 -File) + @(Get-Item START-HERE.ps1)) {
+          # Every .ps1/.psm1 in the repository (scripts, tests, images), so a download cannot hide anywhere.
+          foreach ($f in @(Get-ChildItem -Recurse -File -Include *.ps1, *.psm1)) {
+            $rel = $f.FullName.Substring($PWD.Path.Length).TrimStart('\')
             $t = $null; $e = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$t, [ref]$e)
             foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $banned }, $true)) {
@@ -248,12 +305,13 @@ jobs:
               $prm = @($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName })
               $bad = @($prm | Where-Object { $p = $_; @($notAllowed | Where-Object { $_.StartsWith($p, [StringComparison]::OrdinalIgnoreCase) }).Count })
               $splat = @($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted })
-              $where = "$($f.Name):$($c.Extent.StartLineNumber): $($c.Extent.Text)"
-              if ($f.Directory.Name -eq 'windows-server' -and $f.Name -eq 'Read-Readme.ps1' -and $c.GetCommandName() -eq 'Invoke-WebRequest' -and
+              $where = "${rel}:$($c.Extent.StartLineNumber): $($c.Extent.Text)"
+              if ($rel -eq 'windows-server\Read-Readme.ps1' -and $c.GetCommandName() -eq 'Invoke-WebRequest' -and
                   $fn -and $fn.Name -eq 'Get-WebReadme' -and -not $bad.Count -and -not $splat.Count) { $allowed += $where } else { $hits += $where }
             }
-            $hits += $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Member)" -match '^(DownloadString|DownloadFile|DownloadData|OpenRead)$' }, $true) | ForEach-Object { "$($f.Name):$($_.Extent.StartLineNumber): $($_.Extent.Text)" }
+            $hits += $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Member)" -match '^(DownloadString|DownloadFile|DownloadData|OpenRead|UploadString|UploadData|UploadFile|GetAsync|SendAsync|GetResponse)$' }, $true) | ForEach-Object { "${rel}:$($_.Extent.StartLineNumber): $($_.Extent.Text)" }
           }
           if ($allowed.Count) { 'Allowed (README web page read into memory, only with -AllowOnline):'; $allowed }
+          if ($allowed.Count -ne 1) { $hits += "expected exactly one allowed Invoke-WebRequest (windows-server\Read-Readme.ps1, Get-WebReadme), found $($allowed.Count)" }
           if ($hits.Count) { $hits; throw 'Runtime downloads found' }
           'No runtime downloads.'

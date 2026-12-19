@@ -34,6 +34,9 @@
      searches the Desktops, C:\aeacus and C:\CyberPatriot; a path reads that file (.html .htm .txt .url
      .lnk). It prints what it read, then everything goes on exactly as with -ListFile. If the README
      cannot be read safely (no admin list, README files that disagree, ...) it stops and changes nothing.
+     It also stops before offering any change when a README name is under both lists, a DOMAIN\name is for
+     another domain than this computer's, a README domain account has a local account of the same name on
+     this member server, or the README names a local account (COMPUTER\name) on a domain controller.
      Add -AllowOnline only if the README is a web page (.url) and you agree to read it from the internet.
 
   Optional: -ResetPasswords  gives every authorized user except you a new random
@@ -95,6 +98,7 @@ $meSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 # Read-Readme.ps1 runs every time (an old parsed file is never reused) and writes into a new private temp folder
 # (Administrators, SYSTEM and you). Its list file is then used exactly like -ListFile. Any failure: stop, nothing changed.
 $rdDir = $null
+$readmeQual = $null   # -Readme: readme-parsed.json "qualifiedNames" (bare name -> DOMAIN\name)
 if ($PSCmdlet.ParameterSetName -eq 'Readme') {
     $reader = Join-Path $PSScriptRoot 'Read-Readme.ps1'
     if (-not (Test-Path -LiteralPath $reader -PathType Leaf)) { Write-Host "Read-Readme.ps1 is missing next to Users.ps1 ($reader). Use -ListFile instead. Nothing was changed." -ForegroundColor Red; exit 1 }
@@ -117,6 +121,12 @@ if ($PSCmdlet.ParameterSetName -eq 'Readme') {
         Write-Host "Read-Readme.ps1 could not read the README safely (exit code $rdCode). Nothing was changed." -ForegroundColor Red
         Write-Host 'Fix what it says above, or paste the README lists into a file and use -ListFile.' -ForegroundColor Red
         exit $(if ($rdCode) { $rdCode } else { 1 })
+    }
+    try { $readmeQual = ([IO.File]::ReadAllText((Join-Path $rdDir 'readme-parsed.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop).qualifiedNames }
+    catch {
+        Remove-Item -LiteralPath $rdDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "Could not read readme-parsed.json from Read-Readme.ps1 ($($_.Exception.Message)). Nothing was changed." -ForegroundColor Red
+        exit 1
     }
     Write-Host ''
 }
@@ -151,6 +161,42 @@ if ($rdDir) { Remove-Item -LiteralPath $rdDir -Recurse -Force -ErrorAction Silen
 $authorized = @($admins) + @($users)
 Write-Host "README: $($admins.Count) admins, $($users.Count) standard users" -ForegroundColor Cyan
 if ($admins.Count -eq 0) { Write-Host 'No [admins] section found - stopping so nobody gets demoted by mistake.' -ForegroundColor Red; exit 1 }
+
+# ---------------------------------------------------------------- -Readme: domain names in the README
+# Before anything is offered: stop if a README name is under both lists, if a DOMAIN\name is for another domain
+# (README domain is not this computer's DNS or NetBIOS domain), if a domain account has a LOCAL twin on a member
+# server, or if the README names a local account (COMPUTER\name) on a DC. Read-Readme.ps1 itself already stopped
+# when two README entries become the same logon name. Read-only checks.
+$domainOnly = @()
+if ($PSCmdlet.ParameterSetName -eq 'Readme') {
+    $cs = Get-CimInstance Win32_ComputerSystem
+    $dnsDom = [string]$cs.Domain
+    $nbDom = @()
+    if ($cs.PartOfDomain) {
+        # NetBIOS name of this computer's own domain (not of trusted ones): from AD on a DC, else the Win32_NTDomain entry of its forest.
+        if ($isDC) { try { Import-Module ActiveDirectory -ErrorAction Stop; $nbDom += [string](Get-ADDomain -ErrorAction Stop).NetBIOSName } catch { } }
+        try {
+            $nbDom += @(Get-CimInstance Win32_NTDomain -ErrorAction Stop | Where-Object {
+                $f = "$($_.DnsForestName)".TrimEnd('.'); $_.DomainName -and $f -and ($dnsDom -ieq $f -or $dnsDom -like "*.$f") } | ForEach-Object { [string]$_.DomainName })
+        } catch { }
+        $nbDom = @($nbDom | Where-Object { $_ } | Select-Object -Unique)
+    }
+    $localNames = @()
+    if (-not $isDC) {
+        try { $localNames = @(Get-LocalUser -ErrorAction Stop | ForEach-Object { $_.Name }) }
+        catch { Write-Host "Could not read the local users ($($_.Exception.Message)). Nothing was changed." -ForegroundColor Red; exit 1 }
+    }
+    $readerPs1 = Join-Path $PSScriptRoot 'Read-Readme.ps1'
+    $idc = & { . $readerPs1; Test-ReadmeIdentity $readmeQual @($admins) @($users) $env:COMPUTERNAME $dnsDom $nbDom ([bool]$cs.PartOfDomain) $isDC $localNames }
+    if (@($idc.Stop).Count) {
+        foreach ($m in $idc.Stop) { Write-Host $m -ForegroundColor Red }
+        Write-Host 'Stopped before offering any change: the README names do not fit this computer. Nothing was changed.' -ForegroundColor Red
+        Write-Host 'Check that this is the right README for this computer. If you know the right lists, paste them into a file and use -ListFile.' -ForegroundColor Red
+        exit 2
+    }
+    $domainOnly = @($idc.DomainOnly)
+    if ($domainOnly.Count) { Write-Host "README domain accounts (managed on the domain controller, never created here as local accounts): $($domainOnly -join ', ')" -ForegroundColor Yellow }
+}
 
 function In-List([string]$n, $list) { return @($list | Where-Object { $_ -ieq $n }).Count -gt 0 }
 # Safety net: an account named anywhere in the README text is never offered for deletion, even if parsing missed it.
@@ -287,6 +333,7 @@ if (-not $isDC) {
     Write-Host "`n--- README users missing from this machine" -ForegroundColor Cyan
     foreach ($n in $authorized) {
         if (-not ($local | Where-Object { $_.Name -ieq $n })) {
+            if (In-List $n $domainOnly) { Write-Host "[?] $n is a domain account in the README - not created as a local account here. Check it on the domain controller." -ForegroundColor Yellow; continue }
             $twin = $local | Where-Object { -not (In-List $_.Name $authorized) -and (Get-LookAlike $_.Name $_.FullName @($n)) } | Select-Object -First 1
             if ($twin) { Write-Host "[?] $n does not exist, but '$($twin.Name)' looks like the same person - decide by hand" -ForegroundColor Yellow; continue }
             Write-Host "[?] $n does not exist (README sometimes asks you to create users)" -ForegroundColor Yellow

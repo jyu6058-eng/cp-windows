@@ -12,6 +12,11 @@
   Then it dot-sources Read-Readme.ps1 to test the parser directly: README files that disagree, a note
   that never closes, where a list ends, "none" critical services, non-ASCII names, hidden passwords, and the
   web README rules (HTTPS only, no redirect, 2 MB, no credentials) with Invoke-WebRequest replaced by a fake.
+  codex's shared fixtures are in tests\readme-samples\codex (names unchanged): "Password:" with the password on
+  the next line, "name - password: X", a password under Critical Services, "DNS is not required", no Authorized
+  Users header, a name under both lists, NEBULA\ names, and .url shortcuts. For every sample with synthetic
+  CANARY_ markers it checks stdout, stderr, both output files and (in-process) all six PowerShell streams.
+  It also tests Test-ReadmeIdentity, the check Users.ps1 -Readme runs before it offers any change.
 
   It never searches the Desktops, never uses -AllowOnline and never touches the network, so it is safe
   on any computer. It only writes in the work folder. Prints PASS/FAIL lines; exit code 1 if any failed.
@@ -55,6 +60,14 @@ function Get-Passwords([string]$file) {
 $b = @{ You = 'tcobalt'; Admins = @('tcobalt', 'jindigo'); Users = @('mcopper', 'sjade', 'lsilver'); Listed = @(); Mentioned = @('SMB', 'FTP') }
 $a = @{ You = 'nlarkspur'; Admins = @('nlarkspur', 'qfenwick', 'vbramble'); Users = @('okestrel', 'pwillowby', 'hthistle', 'rmarsh'); Listed = @('RDP', 'DNS'); Mentioned = @('IIS')
         NotNames = @('scriptghost', 'commentghost', 'ends', 'ends Friday)', 'ends Friday') }
+$cxCcs = 'codex\ccs\Desktop\Scenario README.html'
+$cx = @{ You = 'lantern.ops'; Admins = @('lantern.ops'); Users = @('orbit.reader'); Listed = @('Print', 'DNS'); Mentioned = @('FTP'); Warn = 'password written next to a name'; Canaries = 2
+         NotNames = @('CANARY_ORCHID_SYNTHETIC', 'Password:', 'orbit.reader - password: CANARY_PRISM_SYNTHETIC') }
+function Get-Canaries([string]$file) {
+    # The synthetic CANARY_ markers (passwords) in a sample: none may show up anywhere.
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return @() }
+    return @([regex]::Matches([IO.File]::ReadAllText($file), 'CANARY_[A-Za-z0-9_]+') | ForEach-Object { $_.Value } | Select-Object -Unique)
+}
 $cases = @(
     @{ Name = 'a official CCS README (html)';    File = 'a-ccs-official.html';        Exit = 0; Kind = 'html' } + $a
     @{ Name = 'b aeacus ReadMe.html (p/br)';     File = 'b-aeacus-local.html';        Exit = 0; Kind = 'html' } + $b
@@ -65,12 +78,23 @@ $cases = @(
     @{ Name = 'f no Authorized Administrators header'; File = 'f-no-admin-header.html'; Exit = 2 }
     @{ Name = 'g .url to file:/// (rewritten)';  File = 'g-file-shortcut.url';        Exit = 0; Kind = 'url-file'; Rewrite = $true; Source = (Join-Path $samples 'b-aeacus-local.html') } + $b
     @{ Name = 'g .url placeholder not a local file'; File = 'g-file-shortcut.url';    Exit = 3 }
-    @{ Name = 'h admin listed again as user';    File = 'h-admin-also-user.htm';      Exit = 0; Kind = 'html'; You = 'ycedar'; Admins = @('ycedar', 'xmaple'); Users = @('upine', 'ialder'); Listed = @('SQL', 'WinRM'); Mentioned = @(); Warn = 'xmaple is listed under both' }
-    @{ Name = 'i DC README, domain accounts';    File = 'i-dc-domain.html';           Exit = 0; Kind = 'html'; You = 'ehawthorn'; Admins = @('ehawthorn', 'fjuniper', 'gsorrel'); Users = @('b.okafor', 'c.reyes', 'd.nakamura'); Listed = @('AD', 'DNS', 'DHCP'); Mentioned = @(); Warn = 'Domain part removed' }
+    @{ Name = 'h admin listed again as user: stop'; File = 'h-admin-also-user.htm';   Exit = 2; ConsoleHas = 'xmaple is listed under both' }
+    @{ Name = 'i DC README, domain accounts';    File = 'i-dc-domain.html';           Exit = 0; Kind = 'html'; You = 'ehawthorn'; Admins = @('ehawthorn', 'fjuniper', 'gsorrel'); Users = @('b.okafor', 'c.reyes', 'd.nakamura'); Listed = @('AD', 'DNS', 'DHCP'); Mentioned = @(); Warn = 'Domain part removed'
+       Qual = [ordered]@{ ehawthorn = 'CORP\ehawthorn'; gsorrel = 'corp.example.com\gsorrel' } }
     @{ Name = 'j web .url without -AllowOnline'; File = 'j-web-shortcut.url';         Exit = 3 }
     @{ Name = 'k .lnk to the official README';   File = 'a-ccs-official.html';        Exit = 0; Kind = 'lnk'; Lnk = $true; Source = (Join-Path $samples 'a-ccs-official.html') } + $a
     @{ Name = 'l .url to a \\server share';      File = '';                           Exit = 3; Unc = $true }
     @{ Name = 'm file that does not exist';      File = 'no-such-readme.html';        Exit = 3 }
+    # codex's shared fixtures (jyu6058-eng/windows-server-2022 tests/readme/fixtures at 4bdccbb), copied unchanged.
+    @{ Name = 'codex ccs: Password: + value line, name - password: X'; File = $cxCcs; Exit = 0; Kind = 'html' } + $cx
+    @{ Name = 'codex Local scenario.url (file:/// to the ccs README)'; File = 'codex\shortcuts\Local scenario.url.in'; Exit = 0; Kind = 'url-file'; Template = 'Local scenario.url'; Source = (Join-Path $samples $cxCcs) } + $cx
+    @{ Name = 'codex Remote scenario.url without -AllowOnline'; File = 'codex\shortcuts\Remote scenario.url'; Exit = 3 }
+    @{ Name = 'codex lists: "DNS is not required" adds no service'; File = 'codex\lists\Documents\README.txt'; Exit = 0; Kind = 'txt'; You = 'lantern.lead'; Admins = @('lantern.lead'); Users = @('orbit.viewer'); Listed = @('SSH'); Mentioned = @(); Warn = 'DNS NOT added as a critical service' }
+    @{ Name = 'codex qualified: NEBULA\ names'; File = 'codex\qualified\README.txt'; Exit = 0; Kind = 'txt'; You = $null; Admins = @('lantern.lead'); Users = @("$([char]0xE9)toile.reader"); Listed = @('DNS'); Mentioned = @()
+       Qual = [ordered]@{ 'lantern.lead' = 'NEBULA\lantern.lead'; "$([char]0xE9)toile.reader" = "NEBULA\$([char]0xE9)toile.reader" } }
+    @{ Name = 'codex redaction: password line under Critical Services'; File = 'codex\redaction\README.txt'; Exit = 0; Kind = 'txt'; You = $null; Admins = @('lantern.lead'); Users = @('orbit.viewer'); Listed = @(); Mentioned = @(); Warn = 'may contain a password' }
+    @{ Name = 'codex incomplete: no Authorized Users header'; File = 'codex\incomplete\README.txt'; Exit = 2; ConsoleHas = 'No "Authorized Users" header' }
+    @{ Name = 'codex ambiguous: same name under admins and users'; File = 'codex\ambiguous\README.txt'; Exit = 2; ConsoleHas = 'orbit.viewer is listed under both' }
 )
 
 $i = 0
@@ -85,6 +109,12 @@ foreach ($c in $cases) {
         # The sample holds a placeholder; point it at the real sample folder for this run.
         $path = Join-Path $in $c.File
         $t = [IO.File]::ReadAllText((Join-Path $samples $c.File)).Replace('file:///{FIXTURES}/', ([Uri]($samples.TrimEnd('\') + '\')).AbsoluteUri)
+        [IO.File]::WriteAllText($path, $t)
+    }
+    if ($c.Template) {
+        # codex's .url.in holds __LOCAL_FILE_URI__; point it at the ccs README in the sample folder.
+        $path = Join-Path $in $c.Template
+        $t = [IO.File]::ReadAllText((Join-Path $samples $c.File)).Replace('__LOCAL_FILE_URI__', ([Uri](Join-Path $samples $cxCcs)).AbsoluteUri)
         [IO.File]::WriteAllText($path, $t)
     }
     if ($c.Lnk) {
@@ -105,9 +135,14 @@ foreach ($c in $cases) {
     [IO.File]::WriteAllText((Join-Path $out 'readme-parsed-users.txt'), "[admins]`r`nstale-admin`r`n")
     [IO.File]::WriteAllText((Join-Path $out 'readme-parsed.json'), '{"schema":1,"admins":["stale-admin"]}')
 
-    $console = & $PS -NoProfile -ExecutionPolicy Bypass -File $reader -Path $path -OutDir $out 2>&1 | Out-String
+    # stdout and stderr of the new powershell.exe, kept apart so both are checked.
+    $errFile = Join-Path $dir 'stderr.txt'
+    $console = & $PS -NoProfile -ExecutionPolicy Bypass -File $reader -Path $path -OutDir $out 2>$errFile | Out-String
     $code = $LASTEXITCODE
+    $stderr = $(if (Test-Path -LiteralPath $errFile) { [IO.File]::ReadAllText($errFile) } else { '' })
+    $console = $console + $stderr
     Check $case "exit code $($c.Exit)" ($code -eq $c.Exit) "got $code"
+    if ($c.ConsoleHas) { Check $case "console says '$($c.ConsoleHas)'" ($console.Contains($c.ConsoleHas)) }
     $txtFile = Join-Path $out 'readme-parsed-users.txt'; $jsonFile = Join-Path $out 'readme-parsed.json'
     $txt = ''; $jsonText = ''
     if ($c.Exit -ne 0) {
@@ -134,6 +169,10 @@ foreach ($c in $cases) {
                 Check $case "critical services listed = $(if ($c.Listed.Count) { $c.Listed -join ', ' } else { '(none)' })" (Same $listed $c.Listed) "got $($listed -join ', ')"
                 Check $case "critical services mentioned = $(if ($c.Mentioned.Count) { $c.Mentioned -join ', ' } else { '(none)' })" (Same $mentioned $c.Mentioned) "got $($mentioned -join ', ')"
                 if ($c.Warn) { Check $case "warning mentions '$($c.Warn)'" (@($j.warnings | Where-Object { $_ -like "*$($c.Warn)*" }).Count -gt 0) }
+                # qualifiedNames: bare name -> DOMAIN\name, only for names the README wrote with a domain
+                $gotQ = @(); if ($j.PSObject.Properties['qualifiedNames'] -and $j.qualifiedNames) { $gotQ = @($j.qualifiedNames.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) }
+                $wantQ = @(); if ($c.Qual) { $wantQ = @($c.Qual.Keys | ForEach-Object { "$_=$($c.Qual[$_])" }) }
+                Check $case "qualifiedNames = $(if ($wantQ.Count) { $wantQ -join ', ' } else { '(none)' })" ($j.PSObject.Properties['qualifiedNames'] -and (Same $gotQ $wantQ)) "got $($gotQ -join ', ')"
                 foreach ($bad in @($c.NotNames)) { if ($bad) { Check $case "'$bad' is not read as a name" (-not (@($j.admins) + @($j.users) | Where-Object { $_ -ieq $bad })) } }
             }
             # readme-parsed-users.txt in Users.ps1's format: [admins] / [users], "(you)" kept, old content gone
@@ -148,6 +187,24 @@ foreach ($c in $cases) {
         if ($c.File -match '^[a-i]-' -and $c.File -notmatch '\.url$') { Check $case "sample has passwords to look for ($($pws.Count))" ($pws.Count -gt 0) }
         $leaks = @($pws | Where-Object { $_ -and ($console.Contains($_) -or $txt.Contains($_) -or $jsonText.Contains($_)) })
         if ($pws.Count) { Check $case 'no password from the sample in any output' ($leaks.Count -eq 0) "leaked: $($leaks -join ' ')" }
+        $can = @(Get-Canaries (Join-Path $samples $c.File))
+        if ($c.Template) { $can = @(Get-Canaries (Join-Path $samples $cxCcs)) }
+        if ($c.Canaries) { Check $case "sample has CANARY_ markers to look for ($($can.Count))" ($can.Count -ge $c.Canaries) }
+        if ($can.Count) {
+            $leakC = @($can | Where-Object { $console.Contains($_) -or $txt.Contains($_) -or $jsonText.Contains($_) })
+            Check $case 'no CANARY_ marker in stdout, stderr or either output file' ($leakC.Count -eq 0) "leaked: $($leakC -join ' ')"
+            # The same run inside this PowerShell, with every stream (output, error, warning, verbose, debug, information) captured.
+            $out2 = Join-Path $dir 'out-streams'
+            [void][IO.Directory]::CreateDirectory($out2)
+            $all = & {
+                $VerbosePreference = 'Continue'; $DebugPreference = 'Continue'; $InformationPreference = 'Continue'; $WarningPreference = 'Continue'
+                & $reader -Path $path -OutDir $out2 *>&1 | Out-String
+            }
+            $code2 = $LASTEXITCODE
+            $files2 = @(Get-ChildItem -LiteralPath $out2 -File -ErrorAction SilentlyContinue | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+            $leak2 = @($can | Where-Object { "$all".Contains($_) -or $files2.Contains($_) })
+            Check $case 'in-process run: same exit code, no CANARY_ marker in any of the six streams or files' ($code2 -eq $c.Exit -and $leak2.Count -eq 0) "exit $code2, leaked: $($leak2 -join ' ')"
+        }
     }
 }
 
@@ -183,6 +240,37 @@ $u = & {
     # A "name" with a password word is never written; mail words map to Harden's name SMTP.
     $r.PwName = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`njdoe password Summer1`nlree Password1!`nAuthorized Users:`nann`npassmore"
     $r.Smtp   = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`nAuthorized Users:`nann`n`nThe company mail server (hMailServer) must keep running."
+    # "Password:" alone: the next line is dropped, but a heading is never swallowed (record incomplete, warning).
+    $r.PwHead = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`nPassword:`nAuthorized Users:`nann`nzed"
+    $r.PwEnd  = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`nAuthorized Users:`nann`nPassword:"
+    $r.PwBlank = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`npwd =`n`nCANARY_BLANK_SYNTHETIC`nkim`nAuthorized Users:`nann"
+    # "name - password: X" and its variants keep the name; a password word anywhere else drops the line.
+    $r.PwAfter = ConvertFrom-ReadmeText ("Authorized Administrators:`nboss (you)`nann - password: CANARY_A1`nbob, pwd = CANARY_B2`ncarl | Password CANARY_C3`ndora $([char]0x2013) password: CANARY_D4`nmypassword=CANARY_E5`nAuthorized Users:`neve (password: CANARY_F6)`nfrank`n")
+    # Services: a password line is never a service; negative statements add nothing; protecting ones do.
+    $r.SvcPw  = ConvertFrom-ReadmeText "Critical Services:`nSQL Server password: CANARY_SQL1`nDNS`nAuthorized Administrators:`nboss (you)`nAuthorized Users:`nann"
+    $r.SvcPwInline = ConvertFrom-ReadmeText "Critical Services: RDP (password CANARY_RDP1)`nAuthorized Administrators:`nboss (you)`nAuthorized Users:`nann"
+    $r.SvcNeg = ConvertFrom-ReadmeText "Critical Services:`nDo not disable the DNS server`nFTP is no longer used`nIIS`nSMB is not needed`nPrint spooler must not be stopped`nAuthorized Administrators:`nboss (you)`nAuthorized Users:`nann"
+    $r.MentionNeg = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`nAuthorized Users:`nann`n`nFTP is no longer used, but the web server must stay. DNS is not required on this host. Do not install SNMP."
+    $r.PwSvcProse = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`nAuthorized Users:`nann`n`nThe SQL password is CANARY_PROSE1."
+    # Domain names: kept as qualifiedNames; two spellings of one logon name stop (exit 2).
+    $r.Qual    = ConvertFrom-ReadmeText "Authorized Administrators:`nNEBULA\boss (you)`nkim@nebula.example`nAuthorized Users:`nann"
+    $r.Collide = ConvertFrom-ReadmeText "Authorized Administrators:`nNEBULA\bob`nOTHER\bob`nAuthorized Users:`nann"
+    $r.Collide2 = ConvertFrom-ReadmeText "Authorized Administrators:`nbob`nAuthorized Users:`nNEBULA\bob"
+    $r.Collide3 = ConvertFrom-ReadmeText "Authorized Administrators:`nbob`nNEBULA\bob`nAuthorized Users:`nann"
+    $r.SameTwice = ConvertFrom-ReadmeText "Authorized Administrators:`nNEBULA\bob`nNEBULA\bob`nAuthorized Users:`nann"
+    $r.SelBoth = Select-ReadmeCandidate @($cand['b-aeacus-local.html'], (Read-ReadmeCandidate (Join-Path $samples 'h-admin-also-user.htm') $false)) $false
+    # Users.ps1 -Readme's identity check (Test-ReadmeIdentity), with made-up computers.
+    $q = [ordered]@{ 'lantern.lead' = 'NEBULA\lantern.lead' }
+    $r.IdWorkgroup = Test-ReadmeIdentity $q @('lantern.lead') @('orbit') 'WS1' 'WORKGROUP' @() $false $false @('lantern.lead', 'orbit')
+    $r.IdOther     = Test-ReadmeIdentity $q @('lantern.lead') @('orbit') 'SRV1' 'corp.example.com' @('CORP') $true $false @()
+    $r.IdLocal     = Test-ReadmeIdentity $q @('lantern.lead') @('orbit') 'SRV1' 'nebula.local' @('NEBULA') $true $false @('Lantern.Lead', 'orbit')
+    $r.IdMember    = Test-ReadmeIdentity $q @('lantern.lead') @('orbit') 'SRV1' 'nebula.local' @() $true $false @('orbit')
+    $r.IdDC        = Test-ReadmeIdentity $q @('lantern.lead') @('orbit') 'DC1' 'nebula.local' @('NEBULA') $true $true @()
+    $r.IdDCLocal   = Test-ReadmeIdentity ([ordered]@{ bob = 'DC1\bob' }) @('bob') @() 'DC1' 'nebula.local' @('NEBULA') $true $true @()
+    $r.IdDCUpn     = Test-ReadmeIdentity ('{"gsorrel":"corp.example.com\\gsorrel"}' | ConvertFrom-Json) @('gsorrel') @() 'DC1' 'corp.example.com' @('CORP') $true $true @()
+    $r.IdMachine   = Test-ReadmeIdentity ([ordered]@{ bob = 'SRV1\bob' }) @('bob') @() 'SRV1' '' @() $false $false @('bob')
+    $r.IdBoth      = Test-ReadmeIdentity ([ordered]@{}) @('bob') @('bob') 'SRV1' '' @() $false $false @('bob')
+    $r.IdNone      = Test-ReadmeIdentity $null @('bob') @('ann') 'SRV1' '' @() $false $false @('bob')
     # The web README logic, with Invoke-WebRequest replaced by a fake (a function is found before the cmdlet), so nothing
     # goes on the network. Mode picks what the fake "server" answers; Calls counts how often it was asked.
     $iwr = @{ Mode = ''; Calls = 0; Args = $null }
@@ -218,6 +306,14 @@ $u = & {
     $r.SelWebOk = Select-ReadmeCandidate @(Read-ReadmeCandidate (Join-Path $samples 'j-web-shortcut.url') $true) $false
     $iwr.Mode = 'redirect51'
     $r.SelWebRedir = Select-ReadmeCandidate @((Read-ReadmeCandidate (Join-Path $samples 'j-web-shortcut.url') $true), $cand['a-ccs-official.html']) $false
+    # codex's Remote scenario.url: no request at all without -AllowOnline; with it exactly one request, also on a redirect.
+    $remote = Join-Path $samples 'codex\shortcuts\Remote scenario.url'
+    $iwr.Calls = 0; $iwr.Mode = 'html'
+    $r.RemoteOff = Read-ReadmeCandidate $remote $false; $r.RemoteOffCalls = $iwr.Calls
+    $iwr.Calls = 0; $iwr.Mode = 'html'
+    $r.RemoteOn = Read-ReadmeCandidate $remote $true; $r.RemoteOnCalls = $iwr.Calls; $r.RemoteArgs = $iwr.Args
+    $iwr.Calls = 0; $iwr.Mode = 'redirect51'
+    $r.RemoteRedir = Select-ReadmeCandidate @(Read-ReadmeCandidate $remote $true) $false; $r.RemoteRedirCalls = $iwr.Calls
     $r
 }
 Check 'parser' 'README files with different lists are told apart (a vs b)' ([bool]$u.Differ)
@@ -241,6 +337,34 @@ Check 'choose' 'a web redirect stops everything (exit 2), even with a good local
 $pwWarn = @($u.PwName.Warnings) -join ' '
 Check 'parser' 'a line with a password word is never read as a name, and not shown (passmore still is a name)' ((Same $u.PwName.Admins @('boss')) -and (Same $u.PwName.Users @('ann', 'passmore')) -and -not $pwWarn.Contains('Summer1') -and -not $pwWarn.Contains('Password1')) "got $($u.PwName.Admins -join ', ') / $($u.PwName.Users -join ', ')"
 Check 'parser' 'mail server words give SMTP (the Harden name), mentioned' (@($u.Smtp.Services | Where-Object { $_.name -ceq 'SMTP' -and $_.how -eq 'mentioned' }).Count -eq 1) "got $(@($u.Smtp.Services | ForEach-Object { "$($_.name)/$($_.how)" }) -join ', ')"
+function All-Text($p) { return ((@($p.Admins) + @($p.Users) + @($p.Warnings) + @($p.Blockers) + @($p.Services | ForEach-Object { $_.name }) + @($p.You)) -join "`n") }
+function Svc($p, [string]$how) { return @($p.Services | Where-Object { $_.how -eq $how } | ForEach-Object { $_.name }) }
+Check 'password' '"Password:" then a heading: the heading is not swallowed, record flagged incomplete' ((Same $u.PwHead.Admins @('boss')) -and (Same $u.PwHead.Users @('ann', 'zed')) -and @($u.PwHead.Warnings | Where-Object { $_ -like '*incomplete*' }).Count -eq 1) "got $($u.PwHead.Admins -join ', ') / $($u.PwHead.Users -join ', ')"
+Check 'password' '"Password:" as the last line: flagged incomplete' ((Same $u.PwEnd.Users @('ann')) -and @($u.PwEnd.Warnings | Where-Object { $_ -like '*incomplete*' }).Count -eq 1)
+Check 'password' '"pwd =" then a blank line: the value line after it is still dropped' ((Same $u.PwBlank.Admins @('boss', 'kim')) -and -not (All-Text $u.PwBlank).Contains('CANARY_')) "got $($u.PwBlank.Admins -join ', ')"
+Check 'password' '"name - password: X" (and , | en-dash, "(password: X)") keeps the name; "mypassword=X" is dropped' ((Same $u.PwAfter.Admins @('boss', 'ann', 'bob', 'carl', 'dora')) -and (Same $u.PwAfter.Users @('eve', 'frank'))) "got $($u.PwAfter.Admins -join ', ') / $($u.PwAfter.Users -join ', ')"
+Check 'password' 'no CANARY_ value in any name, warning or service' (-not ((All-Text $u.PwAfter) + (All-Text $u.SvcPw) + (All-Text $u.SvcPwInline) + (All-Text $u.PwSvcProse)).Contains('CANARY_'))
+Check 'password' 'a password line under Critical Services is never a service (SQL not added, DNS still is)' ((Same (Svc $u.SvcPw 'listed') @('DNS')) -and @($u.SvcPw.Warnings | Where-Object { $_ -like '*may contain a password*' }).Count -eq 1) "got $((Svc $u.SvcPw 'listed') -join ', ')"
+Check 'password' '"Critical Services: RDP (password X)" on one line: nothing added' (@($u.SvcPwInline.Services).Count -eq 0) "got $(@($u.SvcPwInline.Services | ForEach-Object { $_.name }) -join ', ')"
+Check 'password' 'a password line in the scenario text is never a mentioned service' (@($u.PwSvcProse.Services).Count -eq 0)
+Check 'services' 'negative lines add nothing (FTP no longer used, SMB not needed); protecting lines do (do not disable DNS, spooler must not be stopped)' ((Same (Svc $u.SvcNeg 'listed') @('DNS', 'IIS', 'Print')) -and @($u.SvcNeg.Warnings | Where-Object { $_ -like '*NOT added as a critical service*' }).Count -eq 2) "got $((Svc $u.SvcNeg 'listed') -join ', ')"
+Check 'services' 'negative wording in the text: only the positive clause is mentioned (IIS, not FTP/DNS/SNMP)' ((Same (Svc $u.MentionNeg 'mentioned') @('IIS')) -and @($u.MentionNeg.Services).Count -eq 1) "got $(@($u.MentionNeg.Services | ForEach-Object { "$($_.name)/$($_.how)" }) -join ', ')"
+Check 'domain' 'DOMAIN\name and name@domain: bare names in the lists, qualified ones in Qualified' ((Same $u.Qual.Admins @('boss', 'kim')) -and $u.Qual.Qualified['boss'] -ceq 'NEBULA\boss' -and $u.Qual.Qualified['kim'] -ceq 'nebula.example\kim' -and $u.Qual.You -ceq 'boss' -and @($u.Qual.Blockers).Count -eq 0)
+Check 'domain' 'NEBULA\bob and OTHER\bob: stop (same logon name)' (@($u.Collide.Blockers | Where-Object { $_ -like '*same logon name*' }).Count -eq 1)
+Check 'domain' 'bob (admin) and NEBULA\bob (user): stop' (@($u.Collide2.Blockers).Count -ge 1)
+Check 'domain' 'bob and NEBULA\bob in one list: stop' (@($u.Collide3.Blockers | Where-Object { $_ -like '*same logon name*' }).Count -eq 1)
+Check 'domain' 'NEBULA\bob twice: the same entry, no stop' (@($u.SameTwice.Blockers).Count -eq 0 -and (Same $u.SameTwice.Admins @('bob')))
+Check 'choose' 'a name under both lists stops (exit 2) even next to a good README' ($u.SelBoth.Code -eq 2 -and ($u.SelBoth.Message -join ' ') -match 'xmaple is listed under both') "code $($u.SelBoth.Code)"
+Check 'identity' 'workgroup computer, README names NEBULA\x: stop' (@($u.IdWorkgroup.Stop | Where-Object { $_ -like '*not in a domain*' }).Count -eq 1)
+Check 'identity' 'member of another domain (CORP): stop' (@($u.IdOther.Stop | Where-Object { $_ -like '*Wrong README*' }).Count -eq 1)
+Check 'identity' 'member of NEBULA with a LOCAL account of the same name: stop' (@($u.IdLocal.Stop | Where-Object { $_ -like '*LOCAL account*' }).Count -eq 1)
+Check 'identity' 'member of nebula.local (first label NEBULA), no local twin: no stop, not created locally' (@($u.IdMember.Stop).Count -eq 0 -and (Same $u.IdMember.DomainOnly @('lantern.lead')))
+Check 'identity' 'DC of NEBULA: no stop' (@($u.IdDC.Stop).Count -eq 0 -and @($u.IdDC.DomainOnly).Count -eq 0)
+Check 'identity' 'DC1\bob on the DC DC1 (a local account on a DC): stop' (@($u.IdDCLocal.Stop | Where-Object { $_ -like '*no local accounts*' }).Count -eq 1)
+Check 'identity' 'corp.example.com\gsorrel from JSON on a DC of corp.example.com: no stop' (@($u.IdDCUpn.Stop).Count -eq 0)
+Check 'identity' 'SRV1\bob on SRV1: a local account, no stop' (@($u.IdMachine.Stop).Count -eq 0)
+Check 'identity' 'a name under both lists: stop' (@($u.IdBoth.Stop).Count -eq 1)
+Check 'identity' 'no qualified names: no stop' (@($u.IdNone.Stop).Count -eq 0)
 $wa = $u.WebArgs
 Check 'web' 'a text/html page is read, with -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 20, no -OutFile, no credentials' ($u.WebOk.Status -eq 'ok' -and $u.WebOk.Text -match 'nlarkspur' -and $wa.Basic -and $wa.MaxRedir -eq 0 -and $wa.Timeout -eq 20 -and -not $wa.OutFile -and -not $wa.Cred) "status $($u.WebOk.Status), args $(($wa.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
 Check 'web' 'TLS 1.2 is enabled for Windows PowerShell 5.1' ([bool]$u.Tls12)
@@ -254,6 +378,11 @@ $cs = $u.CredShortcut
 Check 'web' 'a README shortcut with user:password@ is refused and the password is never shown' ($cs.Status -eq 'web-refused' -and "$($cs.Url) $($cs.Source) $($cs.Message)" -notmatch 'Hunt3r' -and $cs.Url -match '<hidden>@') "status $($cs.Status), url $($cs.Url)"
 Check 'web' 'a web .url read with -AllowOnline is used: sourceKind url-web, source = the URL' ($u.SelWebOk.Code -eq 0 -and $u.SelWebOk.Pick.C.Kind -eq 'url-web' -and $u.SelWebOk.Pick.C.Source -eq 'https://readme.example.invalid/windows-server-2022.html' -and (Same $u.SelWebOk.Pick.P.Admins $a.Admins)) "code $($u.SelWebOk.Code)"
 Check 'web' 'a web .url that redirects stops everything (exit 2), even with a good local README' ($u.SelWebRedir.Code -eq 2 -and ($u.SelWebRedir.Message -join ' ') -match 'elsewhere\.invalid' -and ($u.SelWebRedir.Message -join ' ') -match 'Ctrl\+S') "code $($u.SelWebRedir.Code)"
+
+Check 'web' 'codex Remote scenario.url without -AllowOnline: no request at all' ($u.RemoteOff.Status -eq 'web-declined' -and $u.RemoteOffCalls -eq 0) "status $($u.RemoteOff.Status), calls $($u.RemoteOffCalls)"
+$ra = $u.RemoteArgs
+Check 'web' 'codex Remote scenario.url with -AllowOnline: exactly one request, no redirects, no credentials, nothing saved' ($u.RemoteOn.Status -eq 'ok' -and $u.RemoteOnCalls -eq 1 -and $ra.MaxRedir -eq 0 -and -not $ra.Cred -and -not $ra.OutFile -and $ra.Uri -eq 'https://scenario.invalid/README.html') "status $($u.RemoteOn.Status), calls $($u.RemoteOnCalls)"
+Check 'web' 'codex Remote scenario.url that redirects: exit 2, the redirect is not followed (one request)' ($u.RemoteRedir.Code -eq 2 -and $u.RemoteRedirCalls -eq 1) "code $($u.RemoteRedir.Code), calls $($u.RemoteRedirCalls)"
 
 # A folder where an output file should be: stop (exit 2) instead of asking to delete it, and write nothing.
 $dOut = Join-Path $work 'case-folder\out'

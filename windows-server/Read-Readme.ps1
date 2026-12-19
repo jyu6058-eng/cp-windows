@@ -33,22 +33,31 @@
       "Authorized Administrators and Users" is a section title, not a header. A list ends at a heading,
       or at a blank line that is not followed by another name. An admin listed again under users stays
       an admin (warning). DOMAIN\name and name@domain become name (warning): Users.ps1 compares logon names.
+      The full name is kept in "qualifiedNames" (name -> DOMAIN\name; name@corp.example.com -> corp.example.com\name).
+      Stops (exit 2) when a name is under both lists, or two entries give the same logon name (NEBULA\bob, OTHER\bob).
+    - Passwords: a line with "password" (or pwd, pw, secret) anywhere in it is never a name or a service and is
+      never shown (in scenario prose, where HTML makes a paragraph one line: that sentence). "Password:" alone on a line: the next line (the password) is dropped too, unless it is a
+      heading (then a warning says the record is incomplete). "name - password: X" keeps only the name.
     - Critical services: the lines under a "Critical Services" heading (or after "Critical Services:"),
       saved as "listed", plus well-known service words anywhere else in the text (Remote Desktop, file
       sharing, IIS, FTP, DNS, DHCP, Active Directory, printing, SSH, SQL, WinRM, mail, SNMP), saved as
       "mentioned": a human must confirm those. Names Harden knows: RDP SMB IIS FTP DNS DHCP AD Print SSH
-      SQL WinRM SNMP SMTP (mail). Anything else listed is kept as the README wrote it.
+      SQL WinRM SNMP SMTP (mail). Anything else listed is kept as the README wrote it. A line that says a service
+      is NOT needed ("DNS is not required", "no longer used") adds nothing (a warning says so); that is never a
+      reason to disable it. A line that protects it ("do not disable DNS") is a normal listing.
 
   Results, in -OutDir (default: your Desktop; if there is none, this script's folder; never C:\Users\Public):
     readme-parsed-users.txt  the lists in Users.ps1's -ListFile format ("(you)" kept, never a password)
     readme-parsed.json       UTF-8: { "schema": 1, "source", "sourceKind": "html|txt|url-file|url-web|lnk",
-                             "you", "admins", "users", "criticalServices": [ { "name", "how": "listed|mentioned" } ],
+                             "you", "admins", "users", "qualifiedNames": { "name": "DOMAIN\\name" },
+                             "criticalServices": [ { "name", "how": "listed|mentioned" } ],
                              "warnings" }
   Old copies of both are deleted first and new ones are written only when the README was read, so a
   failed run never leaves an old list behind.
 
-  Exit codes: 0 read. 2 stopped to be safe: no "Authorized Administrators" header, no admins, README
-  files that disagree, or a web redirect. 3 no README found, or the web README was not read.
+  Exit codes: 0 read. 2 stopped to be safe: no "Authorized Administrators" header, no admins, no "Authorized
+  Users" header, a name under both lists, two README entries for the same logon name (NEBULA\bob and
+  OTHER\bob), README files that disagree, or a web redirect. 3 no README found, or the web README was not read.
 
   Other scripts can dot-source this file to use its functions; then nothing runs. Do it inside a function
   or script block (its parameters $Path, $OutDir and $AllowOnline would replace variables with those names):
@@ -83,6 +92,17 @@ $UserHdrRx    = '^(?i)(\[users?\]|authorized\s+users?\s*:?)$'
 $TitleRx      = '^(?i)authorized\s+admin'
 $BadNameRx    = '["/\\\[\]:;|=,+*?<>]'   # Users.ps1: a line with these characters cannot be an account name
 $PwWordRx     = '(?i)\bpass(word|wd)|\b(pwd|pw|secret)\b'   # a "name" with one of these words may hold a password ("jdoe Password1!"): never written
+# A line with "password" ANYWHERE in it is never a name or a service and is never shown (only "name - password: X" keeps its name).
+$PwLineRx     = '(?i)pass\s*(word|wd|phrase)|\b(pwd|pw|secret)\b'
+# "Password:" alone on a line: the password is on the next line, which is dropped too (unless it is a heading).
+$PwAloneRx    = '^(?i)\W*(password|passwd|passphrase|pwd|pw)\s*[:=]?\s*$'
+# "name - password: X" / "name, pwd = X" / "name | password X": the name before the separator is kept, the rest dropped.
+# \p{Pd} is any dash (hyphen, en dash, em dash).
+$PwAfterRx    = '^(?<name>[^\s:=,;|]+)\s*[\p{Pd}|,;:=]+\s*(pass\s*(word|wd|phrase)|pwd|pw)\b'
+# A service line that says it is NOT needed ("DNS is not required", "no longer used", "do not install FTP") adds no service.
+# But a line that protects it ("do not disable DNS", "must not be stopped") is a normal listing.
+$NegativeRx   = '(?i)\bnot\b|n''t\b|\bno\s+longer\b|\bnever\b|\bunnecessary\b|\bunneeded\b|\bno\s+need\b'
+$ProtectRx    = '(?i)\b(not|never|n''t)\s+(be\s+|get\s+|ever\s+)?(stop|disabl|remov|uninstall|turn(ed)?\s+off|shut|break|broken|interrupt|touch|modif|chang|block|clos)'
 # Other README section titles: a list ends at them even in a .txt file, where there are no HTML headings.
 $HeadingRx    = '^(?i)(competition\s+(scenario|guidelines|rules)|forensics?\s+questions?|unique\s+identifier|critical\s+services?\b.*|scoring(\s+report)?|answer\s+key)\s*:?$'
 $CritHdrRx    = '^(?i)\W*critical\s+services?\s*(:\s*(.*))?$'
@@ -350,6 +370,53 @@ function ConvertTo-AccountName([string]$Name) {
     return $Name
 }
 
+function Get-QualifiedName([string]$Name) {
+    # DOMAIN\name -> DOMAIN\name, name@corp.example.com -> corp.example.com\name; a bare name -> $null.
+    if ($Name -match '^([^\\/\s]+)\\([^\\/\s]+)$') { return "$($matches[1])\$($matches[2])" }
+    if ($Name -match '^([^@\s]+)@([A-Za-z0-9][A-Za-z0-9.-]*)$') { return "$($matches[2])\$($matches[1])" }
+    return $null
+}
+
+function Test-NegativeService([string]$Text) {
+    # True when the text says a service is NOT needed ("DNS is not required"), but not when it protects it ("do not disable DNS").
+    return ($Text -match $NegativeRx -and $Text -notmatch $ProtectRx)
+}
+
+function Test-ReadmeIdentity($Qualified, [string[]]$Admins, [string[]]$Users, [string]$ComputerName, [string]$DnsDomain, [string[]]$NetbiosDomain, [bool]$PartOfDomain, [bool]$IsDC, [string[]]$LocalNames) {
+    # Users.ps1 -Readme calls this before it offers any change. $Qualified: bare name -> DOMAIN\name (readme-parsed.json
+    # "qualifiedNames"). Returns Stop (reasons to change nothing) and DomainOnly (README domain accounts that Users.ps1
+    # must not create as local accounts on a member server).
+    $stop = New-Object System.Collections.Generic.List[string]
+    $domOnly = New-Object System.Collections.Generic.List[string]
+    $doms = @()
+    if ($PartOfDomain) {
+        if ($DnsDomain) { $doms += $DnsDomain; $doms += ($DnsDomain -split '\.')[0] }
+        $doms += @($NetbiosDomain | Where-Object { $_ })
+    }
+    foreach ($u in @($Users)) { if ($u -and (@($Admins) -contains $u)) { $stop.Add("$u is under both Authorized Administrators and Authorized Users.") } }
+    $pairs = @()
+    if ($Qualified -is [System.Collections.IDictionary]) { $pairs = @(foreach ($k in @($Qualified.Keys)) { ,@([string]$k, [string]$Qualified[$k]) }) }
+    elseif ($Qualified) { $pairs = @(foreach ($pp in @($Qualified.PSObject.Properties)) { ,@([string]$pp.Name, [string]$pp.Value) }) }
+    foreach ($p in $pairs) {
+        $bare = $p[0]; $q = $p[1]
+        $dom = ($q -split '\\', 2)[0]
+        $isMachine = ($ComputerName -and $dom -ieq $ComputerName)
+        if ($isMachine -and $IsDC) { $stop.Add("The README names $q, a local account of this computer, but a domain controller has no local accounts (the same name would be the domain account $bare)."); continue }
+        if ($isMachine) { continue }
+        if (-not @($doms | Where-Object { $_ -ieq $dom }).Count) {
+            $nb = @($NetbiosDomain | Where-Object { $_ })
+            $here = $(if ($PartOfDomain) { "this computer is in the domain $DnsDomain$(if ($nb.Count) { ' (' + ($nb -join ', ') + ')' })" } else { "this computer ($ComputerName) is not in a domain" })
+            $stop.Add("The README names $q, but $here. Wrong README, or wrong computer?")
+            continue
+        }
+        if (-not $IsDC) {
+            if (@($LocalNames | Where-Object { $_ -ieq $bare }).Count) { $stop.Add("The README names the domain account $q, but this member server also has a LOCAL account $bare. Users.ps1 manages local accounts here and would treat local $bare as the README account.") }
+            else { $domOnly.Add($bare) }
+        }
+    }
+    return [pscustomobject]@{ Stop = [string[]]$stop.ToArray(); DomainOnly = [string[]]$domOnly.ToArray() }
+}
+
 function Test-NameLike([string]$Line) {
     # After a blank line a list goes on only if the next line is a password/note line or a one-word account name.
     if ($Line -match '^(?i)password' -or $Line -match '^[\(\[#]') { return $true }
@@ -397,12 +464,26 @@ function ConvertFrom-ReadmeText([string]$Text) {
     $used   = New-Object 'System.Collections.Generic.HashSet[int]'   # lines of the lists: not scanned for service words
     $late   = New-Object System.Collections.Generic.List[string]
     $domain = New-Object System.Collections.Generic.List[string]
+    $secret = New-Object 'System.Collections.Generic.HashSet[int]'   # lines that may hold a password: never a name or a service, never shown
+    $pwValue = New-Object 'System.Collections.Generic.HashSet[int]'  # the line after "Password:" (the password itself): never read at all
+    $block  = New-Object System.Collections.Generic.List[string]     # reasons to stop (exit 2): the lists cannot be trusted
+    $qual   = [ordered]@{}                                          # bare name -> DOMAIN\name
+    $ident  = @{}                                                   # bare name (lower case) -> the README spellings it came from
     $you = $null; $hasAdminHdr = $false; $hasUserHdr = $false
-    $mode = ''; $count = 0; $inNote = $false; $noteLines = 0; $afterBlank = $false
+    $mode = ''; $count = 0; $inNote = $false; $noteLines = 0; $afterBlank = $false; $pwPending = $false
 
     # ---- 1. the lists (Users.ps1's rules, plus where a list ends)
     for ($i = 0; $i -lt $n; $i++) {
         $t = $txt[$i]
+        if ($t -and $pwPending) {
+            # The line after "Password:" holds the password: drop it. But never swallow a heading - then the record is incomplete.
+            $pwPending = $false
+            if ($head[$i] -or $t -match $AdminHdrRx -or $t -match $UserHdrRx -or $t -match $TitleRx -or $t -match $HeadingRx -or $t -match $CritHdrRx) {
+                $warn.Add("A 'Password:' line is followed by a heading instead of a password: that README record is incomplete - check it in the README.")
+            } else { [void]$secret.Add($i); [void]$pwValue.Add($i); [void]$used.Add($i); continue }
+        }
+        if ($t -match $PwLineRx) { [void]$secret.Add($i) }
+        if ($t -match $PwAloneRx) { $pwPending = $true; [void]$used.Add($i); continue }
         if ($t.StartsWith('#')) { continue }
         if ($t -match $AdminHdrRx) { $hasAdminHdr = $true; $mode = 'admins'; $count = 0; $inNote = $false; $afterBlank = $false; [void]$used.Add($i); continue }
         if ($t -match $UserHdrRx)  { $hasUserHdr = $true;  $mode = 'users';  $count = 0; $inNote = $false; $afterBlank = $false; [void]$used.Add($i); continue }
@@ -434,10 +515,23 @@ function ConvertFrom-ReadmeText([string]$Text) {
         if ($t -match '^(?i)password') { continue }
         $isYou = $t -match '(?i)\(\s*you\s*\)'
         $rest = ($t -replace '(?i)\(\s*you\s*\)', '').Trim()
+        if ($secret.Contains($i)) {
+            # "name - password: X": keep the name, drop the rest. Any other line with a password word: dropped, not shown.
+            $pre = ($rest -split '\s*[\(\[]', 2)[0].Trim()
+            if ($rest -match $PwAfterRx) { $rest = $matches['name'] }
+            elseif ($pre -and $pre -notmatch $PwLineRx -and $pre -ne $rest) { $rest = $pre }   # "name (password: X)"
+            else {
+                $warn.Add("Ignored a line in the Authorized $listName list: (line not shown: it may contain a password)")
+                if ($isYou) { $warn.Add('The line marked (you) was not read as a name.') }
+                continue
+            }
+            $warn.Add("A password written next to a name in the Authorized $listName list was dropped (not shown); the name was kept.")
+        }
         if (Test-OpenNote $rest) { $inNote = $true; $noteLines = 0 }
         if ($rest -match '^[\(\[]') { continue }
         $name = ($rest -split '\s*[\(\[]', 2)[0].Trim()
         if (-not $name) { continue }
+        $qn = Get-QualifiedName $name
         $acct = ConvertTo-AccountName $name
         if ($acct -ne $name) { $domain.Add("$name -> $acct"); $name = $acct }
         # Also never a name with a password word in it ("jdoe password Summer1" passes Users.ps1's rules as 3 words).
@@ -448,6 +542,12 @@ function ConvertFrom-ReadmeText([string]$Text) {
         }
         if ($mode -eq 'admins') { $list = $admins } else { $list = $users }
         if ($list -notcontains $name) { $list.Add($name) }
+        # Every README spelling of this logon name: two different ones (NEBULA\bob and OTHER\bob, or bob and NEBULA\bob) are a stop.
+        $key = $name.ToLowerInvariant()
+        $idv = $(if ($qn) { $qn } else { $name })
+        if (-not $ident.ContainsKey($key)) { $ident[$key] = New-Object System.Collections.Generic.List[string] }
+        if (-not @($ident[$key] | Where-Object { $_ -ieq $idv }).Count) { $ident[$key].Add($idv) }
+        if ($qn -and -not $qual.Contains($name)) { $qual[$name] = $qn }
         $count++
         if ($afterBlank) { $late.Add($name) }
         if ($isYou) {
@@ -455,12 +555,16 @@ function ConvertFrom-ReadmeText([string]$Text) {
             elseif ($you -ine $name) { $warn.Add("More than one name is marked (you): $you and $name. '$you' is used as you - check it.") }
         }
     }
+    if ($pwPending) { $warn.Add("The README ends with a 'Password:' line and no password: that record is incomplete - check it in the README.") }
     foreach ($u in @($users)) {
-        if ($admins -contains $u) { [void]$users.Remove($u); $warn.Add("$u is listed under both Authorized Administrators and Authorized Users: kept as an administrator.") }
+        if ($admins -contains $u) { $block.Add("$u is listed under both Authorized Administrators and Authorized Users. Which one is right is a human decision.") }
     }
-    if ($domain.Count) { $warn.Add('Domain part removed from names (Users.ps1 compares logon names): ' + ($domain -join ', ')) }
+    foreach ($k in @($ident.Keys)) {
+        if ($ident[$k].Count -gt 1) { $block.Add("Two README entries become the same logon name: $($ident[$k] -join ' and '). Users.ps1 compares logon names, so it cannot tell them apart.") }
+    }
+    if ($domain.Count) { $warn.Add('Domain part removed from names (Users.ps1 compares logon names; the full names are kept in qualifiedNames): ' + ($domain -join ', ')) }
     if ($late.Count) { $warn.Add('Names read after a blank line in a list (check that they belong to it): ' + ($late -join ', ')) }
-    if ($hasAdminHdr -and -not $hasUserHdr) { $warn.Add('No "Authorized Users" header found: the users list is EMPTY, so Users.ps1 would offer to remove every other account. Check the README.') }
+    if ($hasAdminHdr -and -not $hasUserHdr) { $block.Add('No "Authorized Users" header found. With an empty users list, Users.ps1 would offer to remove every other account.') }
     if ($hasAdminHdr -and -not $you) { $warn.Add('No name is marked (you) in the README.') }
 
     # ---- 2. critical services listed under a "Critical Services" heading or after "Critical Services:"
@@ -478,32 +582,48 @@ function ConvertFrom-ReadmeText([string]$Text) {
             $j = $i + 1
             while ($j -lt $n -and -not $txt[$j] -and $j -le $i + 2) { $j++ }
             while ($j -lt $n -and $txt[$j] -and -not $head[$j] -and $items.Count -lt 20 -and $txt[$j] -notmatch $AdminHdrRx -and $txt[$j] -notmatch $UserHdrRx -and $txt[$j] -notmatch $TitleRx -and $txt[$j] -notmatch $HeadingRx) {
-                $items.Add($txt[$j]); [void]$used.Add($j); $j++
+                if ($secret.Contains($j)) { $items.Add([string][char]0) } else { $items.Add($txt[$j]) }   # a password line: never a service, never shown
+                [void]$used.Add($j); $j++
             }
         }
+        if ($inline -and ($secret.Contains($i) -or $inline -match $PwLineRx)) { $items.Clear(); $items.Add([string][char]0) }
         foreach ($it in $items) {
+            if ($it -eq [string][char]0) { $warn.Add('Critical services: skipped a line that may contain a password (not shown) - read it in the README.'); continue }
             $it = $it -replace '^([-*+o]|\d+[.)]|\u2022|\u00B7)\s+', ''
             foreach ($part in ($it -split '\s*[,;]\s*')) {
                 $p = $part.Trim().TrimEnd('.').Trim()
                 if (-not $p) { continue }
                 if ($p -match '^(?i)\(?\s*(none|n/?a|no\s+critical\s+services?)\s*\)?$') { $saidNone = $true; continue }
                 $tok = @(Get-ServiceTokens $p)
+                if (Test-NegativeService $p) {
+                    # "DNS is not required": not a critical service. That alone is no permission to disable it.
+                    $what = $(if ($tok.Count) { $tok -join ', ' } else { 'it' })
+                    $warn.Add("Critical services: the README says `"$(Get-SafeLine $p)`" - $what NOT added as a critical service. That alone does not mean it may be disabled: check the README before turning anything off.")
+                    continue
+                }
                 if ($tok.Count) { foreach ($k in $tok) { Add-ReadmeService $svc $k 'listed' } }
                 elseif ($p.EndsWith(':') -or ($p -split '\s+').Count -gt 6) { $warn.Add("Critical services: could not use the line '$(Get-SafeLine $p)' - read it in the README.") }
-                else { Add-ReadmeService $svc $p 'listed'; $warn.Add("Critical service '$p' is not a name Harden knows (RDP SMB IIS FTP DNS DHCP AD Print SSH SQL WinRM SNMP SMTP): protect it by hand.") }
+                else { Add-ReadmeService $svc $p 'listed'; $warn.Add("Critical service '$(Get-SafeLine $p)' is not a name Harden knows (RDP SMB IIS FTP DNS DHCP AD Print SSH SQL WinRM SNMP SMTP): protect it by hand.") }
             }
         }
     }
     # ---- 3. service words anywhere else in the text (scenario prose): "mentioned", a human must confirm
     for ($i = 0; $i -lt $n; $i++) {
-        if ($used.Contains($i) -or -not $txt[$i]) { continue }
+        if ($used.Contains($i) -or $pwValue.Contains($i) -or -not $txt[$i]) { continue }
+        # Prose: HTML makes a whole paragraph one line, so here a sentence with a password word is dropped (never
+        # read, never shown) and the other sentences are still read.
+        $sents = @($txt[$i] -split '(?<=[.!?;])\s+' | Where-Object { $_ -and $_ -notmatch $PwLineRx })
+        if (-not $sents.Count) { continue }
+        $lineText = $sents -join ' '
         foreach ($k in $ServiceRules.Keys) {
-            if ($txt[$i] -notmatch $ServiceRules[$k]) { continue }
+            if ($lineText -notmatch $ServiceRules[$k]) { continue }
             if (@($svc | Where-Object { $_.name -ieq $k }).Count) { continue }
+            # Only clauses that do not say the service is unneeded ("FTP is no longer used, but IIS must stay": IIS only).
+            $clauses = @($sents | ForEach-Object { $_ -split ',\s*(?=but\b|while\b|whereas\b|however\b)|\s+(?=but\b|whereas\b|however\b)' } | Where-Object { $_ -match $ServiceRules[$k] })
+            $pos = @($clauses | Where-Object { -not (Test-NegativeService $_) })
+            if (-not $pos.Count) { continue }
             Add-ReadmeService $svc $k 'mentioned'
-            $sentence = @($txt[$i] -split '(?<=[.!?])\s+' | Where-Object { $_ -match $ServiceRules[$k] })[0]
-            if (-not $sentence) { $sentence = $txt[$i] }
-            $warn.Add("Critical service $k is only MENTIONED in the README text, not listed: `"$(Get-SafeLine $sentence)`". A human must confirm it.")
+            $warn.Add("Critical service $k is only MENTIONED in the README text, not listed: `"$(Get-SafeLine $pos[0])`". A human must confirm it.")
         }
     }
     if ($saidNone) { $warn.Add('The README says there are no critical services ("none").') }
@@ -514,8 +634,10 @@ function ConvertFrom-ReadmeText([string]$Text) {
         Admins   = [string[]]$admins.ToArray()
         Users    = [string[]]$users.ToArray()
         You      = $you
+        Qualified = $qual
         Services = [object[]]$svc.ToArray()
         Warnings = [string[]]$warn.ToArray()
+        Blockers = [string[]]$block.ToArray()
     }
 }
 
@@ -523,7 +645,8 @@ function Get-ReadmeListKey($Parsed) {
     # Admin and user lists as one comparable string (case does not matter, order does not matter).
     $a = @($Parsed.Admins | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object)
     $u = @($Parsed.Users | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object)
-    return ($a -join ',') + '|' + ($u -join ',')
+    $q = @($Parsed.Qualified.Keys | ForEach-Object { "$_=$($Parsed.Qualified[$_])".ToLowerInvariant() } | Sort-Object)
+    return ($a -join ',') + '|' + ($u -join ',') + '|' + ($q -join ',')
 }
 
 function Select-ReadmeCandidate($Cands, [bool]$Explicit) {
@@ -552,6 +675,15 @@ function Select-ReadmeCandidate($Cands, [bool]$Explicit) {
     }
     # Parse; stop if there is no admin list, or if README files disagree.
     $parsed = @(foreach ($c in $ok) { [pscustomobject]@{ C = $c; P = (ConvertFrom-ReadmeText $c.Text) } })
+    # Lists that cannot be trusted (no users header, a name under both lists, two entries for one logon name): stop,
+    # even when another README file looks fine - fail closed.
+    $blocked = @($parsed | Where-Object { $_.P.HasAdminHeader -and @($_.P.Blockers).Count })
+    if ($blocked.Count) {
+        $res.Code = 2
+        $res.Message = @(foreach ($x in $blocked) { foreach ($b in $x.P.Blockers) { "$($x.C.Source): $b" } }) +
+            'Stopped so nobody is removed or demoted by mistake. Check the README; if you know the right lists, paste them into a file and use Users.ps1 -ListFile.'
+        return $res
+    }
     $good = @($parsed | Where-Object { $_.P.HasAdminHeader -and $_.P.Admins.Count })
     if (-not $good.Count) {
         $res.Code = 2
@@ -675,6 +807,7 @@ $result = [ordered]@{
     you              = $you
     admins           = [string[]]@($pick.P.Admins)
     users            = [string[]]@($pick.P.Users)
+    qualifiedNames   = $pick.P.Qualified
     criticalServices = [object[]]@($pick.P.Services | ForEach-Object { [ordered]@{ name = [string]$_.name; how = [string]$_.how } })
     warnings         = [string[]]$warnings
 }
@@ -695,6 +828,7 @@ Write-Host "  Source      : $($pick.C.Source)  ($($pick.C.Kind))"
 Write-Host "  You         : $(if ($you) { $you } else { '(no name is marked (you))' })"
 Write-Host "  Admins ($($pick.P.Admins.Count))  : $($pick.P.Admins -join ', ')"
 Write-Host "  Users ($($pick.P.Users.Count))   : $($pick.P.Users -join ', ')"
+if ($pick.P.Qualified.Count) { Write-Host "  Domain names: $(@($pick.P.Qualified.Keys | ForEach-Object { $pick.P.Qualified[$_] }) -join ', ')   (Users.ps1 stops if that domain is not this computer's)" }
 Write-Host "  Critical services listed    : $(if ($listed.Count) { $listed -join ', ' } else { '(none)' })"
 Write-Host "  Critical services mentioned : $(if ($mentioned.Count) { ($mentioned -join ', ') + '   (only in the text: a human must confirm)' } else { '(none)' })"
 if ($warnings.Count) {
