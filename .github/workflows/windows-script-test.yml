@@ -63,6 +63,30 @@ jobs:
           "dry-run lines: $(@(Get-Content out\harden-dryrun.txt | Where-Object { $_ -match 'would' }).Count)"
           $global:LASTEXITCODE = 0
 
+      - name: Read-Readme.ps1 offline tests (tests/test-readme.ps1 must pass)
+        run: |
+          # Offline only: sample READMEs in tests\readme-samples, no Desktop search, no -AllowOnline, a fake Invoke-WebRequest.
+          Set-ExecutionPolicy -Scope Process Bypass -Force
+          .\tests\test-readme.ps1 -OutDir out\test-readme 6>&1 | Tee-Object -FilePath out\test-readme.txt
+          if ($LASTEXITCODE -ne 0) { throw "tests/test-readme.ps1 failed (exit code $LASTEXITCODE): see the FAIL lines above" }
+
+      - name: Users.ps1 -Readme dry run on the CI-trap README must change nothing
+        run: |
+          # The same traps as the -ListFile step below, but Users.ps1 reads them from the README file itself (Read-Readme.ps1).
+          Set-ExecutionPolicy -Scope Process Bypass -Force
+          .\tests\snapshot.ps1 -Out out\snap-pre-readme.txt
+          & .\windows-server\Users.ps1 -Readme "$PWD\tests\readme-samples\e-ci-trap-list.txt" 6>&1 | Tee-Object -FilePath out\users-readme-dryrun.txt
+          .\tests\snapshot.ps1 -Out out\snap-post-readme.txt
+          $d = @(Compare-Object (Get-Content out\snap-pre-readme.txt) (Get-Content out\snap-post-readme.txt))
+          if ($d.Count) { $d | Select-Object -First 20 | Format-Table -AutoSize | Out-String | Write-Host; throw "Users.ps1 -Readme dry run changed $($d.Count) snapshot lines" }
+          $log = @(Get-Content out\users-readme-dryrun.txt)
+          # A run that stopped early (fail closed) would also change nothing, so check that the README was really used.
+          if (-not ($log -match '^README: 2 admins, 4 standard users')) { throw 'Users.ps1 -Readme did not use the README lists (expected 2 admins, 4 standard users)' }
+          if (-not ($log -match '^Dry run: nothing changed')) { throw 'Users.ps1 -Readme dry run did not reach its end' }
+          if ($log -match 'not-a-real-password|also-not-real') { throw 'A password from the README was printed' }
+          'Dry run changed nothing.'
+          $global:LASTEXITCODE = 0
+
       - name: Users.ps1 dry run, then -Apply -ResetPasswords
         run: |
           Set-ExecutionPolicy -Scope Process Bypass -Force
@@ -209,13 +233,27 @@ jobs:
 
       - name: No script downloads or installs anything at run time
         run: |
+          # One exception: windows-server\Read-Readme.ps1 may call Invoke-WebRequest inside Get-WebReadme. It reads the README
+          # web page into memory, only with -AllowOnline (START-HERE asks first), so the call must have no -OutFile, no
+          # credentials and no splatting (so its parameters can be checked here). Anything else, in any file, still fails.
           $banned = 'Invoke-WebRequest', 'iwr', 'Invoke-RestMethod', 'irm', 'curl', 'wget', 'Start-BitsTransfer', 'Install-Module', 'Install-Package', 'Install-PackageProvider', 'Save-Module'
-          $hits = @()
+          $notAllowed = 'OutFile', 'Credential', 'UseDefaultCredentials', 'ProxyCredential', 'ProxyUseDefaultCredentials'
+          $hits = @(); $allowed = @()
           foreach ($f in @(Get-ChildItem windows-10-11, windows-server -Filter *.ps1 -File) + @(Get-Item START-HERE.ps1)) {
             $t = $null; $e = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$t, [ref]$e)
-            $hits += $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $banned }, $true) | ForEach-Object { "$($f.Name):$($_.Extent.StartLineNumber): $($_.Extent.Text)" }
+            foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in $banned }, $true)) {
+              $fn = $c.Parent
+              while ($fn -and $fn -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $fn = $fn.Parent }
+              $prm = @($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName })
+              $bad = @($prm | Where-Object { $p = $_; @($notAllowed | Where-Object { $_.StartsWith($p, [StringComparison]::OrdinalIgnoreCase) }).Count })
+              $splat = @($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted })
+              $where = "$($f.Name):$($c.Extent.StartLineNumber): $($c.Extent.Text)"
+              if ($f.Directory.Name -eq 'windows-server' -and $f.Name -eq 'Read-Readme.ps1' -and $c.GetCommandName() -eq 'Invoke-WebRequest' -and
+                  $fn -and $fn.Name -eq 'Get-WebReadme' -and -not $bad.Count -and -not $splat.Count) { $allowed += $where } else { $hits += $where }
+            }
             $hits += $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($n.Member)" -match '^(DownloadString|DownloadFile|DownloadData|OpenRead)$' }, $true) | ForEach-Object { "$($f.Name):$($_.Extent.StartLineNumber): $($_.Extent.Text)" }
           }
+          if ($allowed.Count) { 'Allowed (README web page read into memory, only with -AllowOnline):'; $allowed }
           if ($hits.Count) { $hits; throw 'Runtime downloads found' }
           'No runtime downloads.'

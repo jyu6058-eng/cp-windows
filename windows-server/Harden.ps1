@@ -13,42 +13,98 @@
     - delete users, change passwords or remove group members (use Users.ps1)
     - turn Remote Desktop on or off (it only secures RDP)
     - block ports or import a firewall rule set (it only turns the firewall on)
-    - remove folder exclusions from Defender (practice images may need one for the scorer)
+    - remove folder exclusions from Defender (practice images may need one for the scorer), or
+      exclusions by bare program name or wildcard (sqlservr.exe, C:\App\*.exe): it lists them for you
+    - put the PSExec/WMI and prevalence ASR rules in Block mode (they are added in Audit mode: log only)
     - touch SMBv2/v3 (disabling the SMB client has been a 5-point penalty)
     - stop or disable services, except a short list no README server needs:
-      Remote Registry, SSDP, UPnP host, Simple TCP/IP, and the Print Spooler on a
-      domain controller with no shared printers (skip all of them: -KeepServices)
+      Remote Registry, SSDP, UPnP host, Simple TCP/IP, WebClient (WebDAV), and the
+      Print Spooler on a domain controller with no shared printers (skip all of them: -KeepServices)
+    - turn off "password never expires" for an account a service or scheduled task runs as
+      (an image built months ago would have that password expire at once); it says so instead
+    - on a domain controller, remove Users / Domain Users / single users from "Allow log on locally",
+      "Allow log on through Remote Desktop" or "Shut down" in a GPO that is not linked to the
+      Domain Controllers OU (member computers need them); it says so instead
+  Runs Windows' own tools (secedit, auditpol, netsh, reg, net, bcdedit, gpupdate...) from System32
+  first, so a fake one planted in an earlier PATH folder is not used.
 
-  Before changing anything it saves a backup folder on the Desktop with your
-  old security policy, audit policy, firewall and the registry keys it edits.
+  Before changing anything it saves a backup folder on the Desktop with your old security
+  policy, audit policy, firewall, Defender and SMB settings and the registry keys it edits.
+  Only Administrators, SYSTEM and you can open it. With no Desktop (e.g. run as SYSTEM) it goes
+  to C:\ProgramData instead. On a domain controller, before it first changes a domain GPO it copies
+  that GPO's files (GptTmpl.inf, Registry.pol, GPT.INI) to <backup>\domain-GPOs\<GPO id> and says where.
+
+  README critical services (-CriticalService): Harden never stops or disables their services (or
+  the services they depend on) and skips the settings below, printing
+  "kept for README critical service X: <what was skipped>" for each one. Everything else still applies.
+    RDP    on/off, port and who may connect stay as they are (NLA, TLS and encryption are still set);
+           on a DC, "Allow log on through Remote Desktop Services" in domain GPOs is left alone
+    SMB    SMB encryption is not forced (clients that cannot encrypt keep working); signing and SMBv1 off still apply
+    Print  the Print Spooler is never disabled
+    WinRM  the WinRM service policies AllowBasic / AllowUnencryptedTraffic / DisableRunAs and, on a member
+           server, FilterAdministratorToken / LocalAccountTokenFilterPolicy (remote admin with local accounts)
+    SQL    "Lock pages in memory" and "Perform volume maintenance tasks" (SQL Server may use them)
+    IIS, FTP, DNS, DHCP, AD, SSH, SNMP, SMTP: nothing else in Harden stops or reconfigures them
+           (IIS directory browsing is still turned off: it is scored; check the site afterwards)
+  For each one, if the firewall is being turned on, its built-in Windows inbound rules are enabled
+  first (only rules Windows already has; nothing new is opened), and its service state is shown at
+  the start and at the end.
+
+  Not done (could break a README service or the school network; do by hand if wanted):
+  WPAD off, TLS 1.0/1.1 off (SCHANNEL), .NET SchUseStrongCrypto, Defender network protection
+  and sandbox, Office macro policies (per user), Restricted Admin mode for RDP (disputed).
 
 .USAGE
-  Elevated PowerShell:
-    Set-ExecutionPolicy -Scope Process Bypass -Force
-    .\Harden.ps1 -DryRun      # show what would change, change nothing
-    .\Harden.ps1              # apply
+  Elevated PowerShell (-NoProfile: a planted profile.ps1 cannot run first; START-HERE.cmd does this):
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Harden.ps1 -DryRun   # show what would change, change nothing
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Harden.ps1           # apply
   Optional switches:
     -SkipFeatures   do not disable SMB1 / PowerShell 2.0 / Telnet / TFTP
     -SkipUserFlags  do not touch per-user flags (password expiry, delegation, etc.)
-    -KeepServices   do not disable Remote Registry, SSDP, UPnP, Simple TCP/IP or the DC Print Spooler
+    -KeepServices   do not disable Remote Registry, SSDP, UPnP, Simple TCP/IP, WebClient or the DC Print Spooler
     -ExploitProtection  also turn on system DEP (OptOut), CFG, SEHOP and ASLR.
                     Test first: very old README apps can crash with these on.
+    -Production     for a REAL server, not a competition image (some of these are scored, so never in a round):
+                    leaves FilterAdministratorToken / LocalAccountTokenFilterPolicy alone (remote admin
+                    with local accounts keeps working), lets SMB clients that cannot encrypt still connect,
+                    leaves "Lock pages in memory" / "Perform volume maintenance tasks" alone (SQL Server),
+                    no Filtering Platform auditing (floods the Security log), firewall logs blocked
+                    connections only, no pagefile clearing at shutdown, updates download and notify
+                    (AUOptions 3, no automatic 3 AM restart)
+    -CriticalService RDP,SMB   the README's critical services, comma-separated: RDP, SMB, IIS, FTP, DNS, DHCP, AD,
+                    Print, SSH, SQL, WinRM, SNMP, SMTP (full names such as "Remote Desktop" or "file sharing"
+                    work too). See above for what each one keeps. An unknown name stops Harden before it changes anything.
+    -SkipDomainGpo  on a domain controller, do not edit domain GPOs: their files in SYSVOL (GptTmpl.inf, Registry.pol,
+                    GPT.INI) and the default GPOs' status, links, WMI filter and permissions. What Harden would have
+                    changed is listed instead. Without it (the default: those fixes are scored) Harden edits them
+                    after backing up each GPO's files.
     -Force          run on a Windows 10/11 workstation anyway (not what it is tuned for)
 
   Do the Forensics Questions first. Snapshot the VM first when practicing.
   Reboot when it finishes (LSA protection and feature removal need it).
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]   # a stray word on the command line is an error, never a critical service
 param(
     [switch]$DryRun,
     [switch]$SkipFeatures,
     [switch]$SkipUserFlags,
     [switch]$KeepServices,
     [switch]$ExploitProtection,
+    [switch]$Production,
+    [string[]]$CriticalService = @(),
+    [switch]$SkipDomainGpo,
     [switch]$Force
 )
 
 $ErrorActionPreference = 'Continue'
+# Hostile images can plant a fake secedit.exe / auditpol.exe / net.exe in an earlier PATH folder, or a fake module in an
+# earlier PSModulePath folder. Windows' own folders go first for this run (the machine PATH itself is not changed).
+if ($env:SystemRoot) {
+    $sysPath = "$env:SystemRoot\System32", $env:SystemRoot, "$env:SystemRoot\System32\Wbem", "$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+    $env:Path = (@($sysPath) + @($env:Path -split ';' | Where-Object { $_ -and $sysPath -notcontains $_.TrimEnd('\') })) -join ';'
+    $sysMod = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+    if ($PSVersionTable.PSEdition -ne 'Core') { $env:PSModulePath = (@($sysMod) + @($env:PSModulePath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $sysMod })) -join ';' }   # Windows PowerShell 5.1 only
+}
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { Write-Host 'Run this from an ELEVATED PowerShell (Run as administrator).' -ForegroundColor Red; exit 1 }
 
@@ -66,9 +122,22 @@ $meName      = $env:USERNAME
 $engineUserRx = '^(?i)(magistrate|aeacus|cyberpatriot|ccsclient)$'   # accounts a scoring engine runs as (Mushroom Kingdom: AD user MAGISTRATE)
 $stamp       = Get-Date -Format 'yyyyMMdd-HHmmss'
 $desktop     = [Environment]::GetFolderPath('Desktop')
-if (-not $desktop -or -not (Test-Path $desktop)) { $desktop = Join-Path $env:PUBLIC 'Desktop' }   # e.g. running as SYSTEM
+if (-not $desktop -or -not (Test-Path $desktop)) { $desktop = $env:ProgramData }   # e.g. running as SYSTEM (never the Public Desktop: every user can read it)
 $backup      = Join-Path $desktop "CP-Backup-$stamp"
+if (Test-Path -LiteralPath $backup) { $backup += '-' + [guid]::NewGuid().ToString('N').Substring(0, 6) }   # never reuse a folder someone made already
 $log         = New-Object System.Collections.Generic.List[string]
+# The backup holds the old security policy, registry exports and any backdoor moved out of System32: Administrators,
+# SYSTEM and you only (by SID, so on any language of Windows), nothing inherited from a folder other users can open.
+function New-PrivateFolder([string]$path) {
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @('S-1-5-32-544', 'S-1-5-18', $meSid) | Select-Object -Unique) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid), [Security.AccessControl.FileSystemRights]::FullControl,
+            [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit', [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow))
+    }
+    [void][IO.Directory]::CreateDirectory($path, $acl)
+    [IO.Directory]::SetAccessControl($path, $acl)
+}
 
 $script:logFile = $null   # set once the backup folder exists; every line is appended at once, so an interrupted run still leaves a log
 function Say([string]$t, [string]$c = 'Gray') { Write-Host $t -ForegroundColor $c; $log.Add($t); if ($script:logFile) { try { Add-Content -LiteralPath $script:logFile -Value $t -Encoding UTF8 } catch {} } }
@@ -81,9 +150,11 @@ function Set-Reg([string]$Path, [string]$Name, $Value, [string]$Type = 'DWord') 
     $old = $null
     $k = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
     if ($k) { $old = $k.GetValue($Name, $null) }
-    if ($null -ne $old -and [string]$old -eq [string]$Value) { return }
+    $oldKind = if ($null -ne $old) { [string]$k.GetValueKind($Name) } else { '' }
+    if ($null -ne $old -and [string]$old -eq [string]$Value -and $oldKind -eq $Type) { return }   # same data AND type: a planted REG_SZ "1" is not a DWORD 1
     $show = { param($x) if ($null -eq $x) { '(not set)' } elseif ($x -is [array]) { if ($x.Count) { '(' + ($x -join ', ') + ')' } else { '(empty)' } } else { $x } }
     $msg = "{0}\{1}: {2} -> {3}" -f $Path, $Name, (& $show $old), (& $show $Value)
+    if ($null -ne $old -and $oldKind -ne $Type) { $msg += " (type $oldKind -> $Type)" }
     if ($DryRun) { Say "  would set $msg" 'Yellow'; return }
     if (-not $k) { New-Item -Path $Path -Force | Out-Null }   # only when the key is missing (New-Item -Force on an existing key wipes it)
     New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
@@ -99,22 +170,29 @@ function Remove-RegValue([string]$Path, [string]$Name) {
 }
 # Registry.pol (Administrative Templates; gpedit.msc and every GPO): 'PReg' + version 1, then [key;name;type;size;data] in UTF-16LE
 function Read-PolEntries([string]$path) {
-    $b = [IO.File]::ReadAllBytes($path)
+    try { $b = [IO.File]::ReadAllBytes($path) } catch { return $null }
     if ($b.Length -lt 8 -or [Text.Encoding]::ASCII.GetString($b, 0, 4) -ne 'PReg') { return $null }
     $u = [Text.Encoding]::Unicode
-    $readStr = { param([ref]$pos) $s0 = $pos.Value; while ($pos.Value + 1 -lt $b.Length -and ($b[$pos.Value] -ne 0 -or $b[$pos.Value + 1] -ne 0)) { $pos.Value += 2 }; $t = $u.GetString($b, $s0, $pos.Value - $s0); $pos.Value += 2; $t }
+    $readStr = { param([ref]$pos) $s0 = $pos.Value; while ($pos.Value + 1 -lt $b.Length -and ($b[$pos.Value] -ne 0 -or $b[$pos.Value + 1] -ne 0)) { $pos.Value += 2 }; if ($pos.Value + 1 -ge $b.Length) { throw 'unterminated string' }; $t = $u.GetString($b, $s0, $pos.Value - $s0); $pos.Value += 2; $t }
     $p = 8; $out = New-Object System.Collections.Generic.List[object]
-    while ($p + 2 -le $b.Length -and $b[$p] -eq 0x5B) {
-        $p += 2
-        $key = & $readStr ([ref]$p); $p += 2
-        $name = & $readStr ([ref]$p); $p += 2
-        $type = [BitConverter]::ToUInt32($b, $p); $p += 6
-        $size = [BitConverter]::ToUInt32($b, $p); $p += 6
-        $data = New-Object byte[] $size
-        if ($size -gt 0) { [Array]::Copy($b, $p, $data, 0, $size) }
-        $p += $size + 2
-        $out.Add([pscustomobject]@{ Key = $key; Name = $name; Type = $type; Data = $data })
-    }
+    try {
+        while ($p + 2 -le $b.Length -and $b[$p] -eq 0x5B) {
+            $p += 2
+            $key = & $readStr ([ref]$p); $p += 2
+            $name = & $readStr ([ref]$p); $p += 2
+            if ($p + 14 -gt $b.Length) { throw 'truncated entry' }
+            $type = [BitConverter]::ToUInt32($b, $p); $p += 6
+            $size = [BitConverter]::ToUInt32($b, $p); $p += 6
+            if ($size -gt $b.Length - $p - 2) { throw 'data size past the end of the file' }
+            $data = New-Object byte[] $size
+            if ($size -gt 0) { [Array]::Copy($b, $p, $data, 0, $size) }
+            $p += $size
+            if ($b[$p] -ne 0x5D -or $b[$p + 1] -ne 0) { throw 'entry does not end with ]' }
+            $p += 2
+            $out.Add([pscustomobject]@{ Key = $key; Name = $name; Type = $type; Data = $data })
+        }
+    } catch { return $null }
+    if ($p -ne $b.Length) { return $null }   # damaged or not understood: rewriting it would drop the rest, so leave it alone
     return ,$out
 }
 function Write-PolEntries([string]$path, $entries) {
@@ -129,14 +207,39 @@ function Write-PolEntries([string]$path, $entries) {
     }
     [IO.File]::WriteAllBytes($path, $ms.ToArray())
 }
-# Makes a Registry.pol agree with what Harden set or removed. Returns the changes; rewrites the file unless -DryRun.
-function Repair-PolFile([string]$polPath) {
+# Makes a Registry.pol agree with what Harden set or removed. Returns the changes; rewrites the file unless -DryRun or
+# -Preview, and only after its original is in the backup folder (as $BackupName, default Registry.pol-<path>).
+function Repair-PolFile([string]$polPath, [switch]$Preview, [string]$BackupName = '') {
     $entries = Read-PolEntries $polPath
-    if ($null -eq $entries) { return @() }
+    if ($null -eq $entries) {
+        if ((Get-Item -LiteralPath $polPath -ErrorAction SilentlyContinue).Length -gt 8) { Say "  could not read $polPath (damaged, or not a Registry.pol this script understands) - left alone; check it in gpedit.msc / gpmc.msc" 'Yellow' }
+        return @()
+    }
     $u = [Text.Encoding]::Unicode
     $changes = @(); $keep = New-Object System.Collections.Generic.List[object]
-    foreach ($e in $entries) {
+    for ($i = 0; $i -lt $entries.Count; $i++) {
+        $e = $entries[$i]
         $mk = ('machine\' + $e.Key + '\' + $e.Name).ToLower()
+        $kp = ('machine\' + $e.Key + '\').ToLower()
+        # Delete directives run at every refresh: **del.<name> deletes one value, **delvals. every value of the key,
+        # **DeleteValues a list. Drop the ones that would delete a value Harden sets.
+        if ($e.Name -and $e.Name.StartsWith('**del.', [StringComparison]::OrdinalIgnoreCase) -and $script:Desired.ContainsKey($kp + $e.Name.Substring(6).ToLower())) {
+            $changes += "removed $($e.Key)\$($e.Name) (it deletes $($e.Name.Substring(6)) at every policy refresh)"; continue
+        }
+        if ($e.Name -ieq '**delvals.') {
+            $later = @($entries | Select-Object -Skip ($i + 1) | ForEach-Object { ('machine\' + $_.Key + '\' + $_.Name).ToLower() })
+            $lost = @($script:Desired.Keys | Where-Object { $_.StartsWith($kp) -and $_.IndexOf('\', $kp.Length) -lt 0 -and $later -notcontains $_ })
+            if ($lost.Count) { $changes += "removed $($e.Key)\**delvals. (it deletes every value of that key at every policy refresh)"; continue }
+        }
+        if ($e.Name -ieq '**DeleteValues') {
+            $dn = @(($u.GetString($e.Data) -replace "`0", '') -split ';' | Where-Object { $_ })
+            $dLeft = @($dn | Where-Object { -not $script:Desired.ContainsKey($kp + $_.ToLower()) })
+            if ($dLeft.Count -ne $dn.Count) {
+                $changes += "$($e.Key)\**DeleteValues no longer deletes $(@($dn | Where-Object { $dLeft -notcontains $_ }) -join ', ')"
+                if (-not $dLeft.Count) { continue }
+                $e = [pscustomobject]@{ Key = $e.Key; Name = $e.Name; Type = $e.Type; Data = $u.GetBytes(($dLeft -join ';') + [char]0) }
+            }
+        }
         if ($e.Name -and -not $e.Name.StartsWith('**') -and $script:Undesired.ContainsKey($mk)) { $changes += "removed $($e.Key)\$($e.Name)"; continue }
         if ($e.Name -and $script:Desired.ContainsKey($mk)) {
             $want = $script:Desired[$mk]; $wv = $want[0]; $code = $null; $bytes = $null
@@ -153,9 +256,11 @@ function Repair-PolFile([string]$polPath) {
         }
         $keep.Add($e)
     }
-    if ($changes.Count -and -not $DryRun) {
-        Copy-Item -LiteralPath $polPath (Join-Path $backup ('Registry.pol-' + ($polPath -replace '[:\\{}]', '_'))) -Force
+    if ($changes.Count -and -not $DryRun -and -not $Preview) {
+        $bn = if ($BackupName) { $BackupName } else { 'Registry.pol-' + ($polPath -replace '[:\\{}]', '_') }
+        try { $saved = Save-Original $polPath $bn } catch { Say "  FAILED to back up $polPath ($($_.Exception.Message)) - left unchanged" 'Red'; return @() }
         Write-PolEntries $polPath $keep
+        if (-not $BackupName) { Say "  original $polPath saved as $saved" 'DarkGray' }
     }
     return $changes
 }
@@ -163,20 +268,132 @@ function Run([string]$what, [scriptblock]$action) {
     if ($DryRun) { Say "  would $what" 'Yellow'; return }
     try { & $action; Say "  $what" 'Green' } catch { Say "  FAILED: $what - $($_.Exception.Message)" 'Red' }
 }
+# Copies a file into the backup folder before Harden first changes it. The first copy is the original, so a later change
+# in the same run never replaces it. Throws when no copy could be made: the caller must then leave the file alone.
+function Save-Original([string]$path, [string]$relName) {
+    $dest = Join-Path $backup $relName
+    if (-not (Test-Path -LiteralPath $dest)) {
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest))   # inherits the backup folder's private permissions
+        Copy-Item -LiteralPath $path -Destination $dest -Force -ErrorAction Stop
+    }
+    if (-not (Test-Path -LiteralPath $dest)) { throw "no copy at $dest" }
+    return $dest
+}
+# Domain GPO files apply to every computer in the domain. Before the first change to a GPO, all of its files Harden may
+# edit go to <backup>\domain-GPOs\<GPO id>\ (same layout as in SYSVOL). Throws if a copy fails: then edit nothing.
+$script:gpoBackedUp = @{}
+function Backup-GpoFiles([string]$gpoDir) {
+    $id = Split-Path -Leaf $gpoDir
+    foreach ($rel in 'GPT.INI', 'MACHINE\Microsoft\Windows NT\SecEdit\GptTmpl.inf', 'Machine\Registry.pol') {
+        $src = Join-Path $gpoDir $rel
+        if (Test-Path -LiteralPath $src) { [void](Save-Original $src "domain-GPOs\$id\$rel") }
+    }
+    if (-not $script:gpoBackedUp.ContainsKey($id.ToLower())) {
+        $script:gpoBackedUp[$id.ToLower()] = $true
+        Say "  domain GPO $id backed up first to $backup\domain-GPOs\$id" 'DarkGray'
+        Say "    (to undo: copy GptTmpl.inf / Registry.pol back into $gpoDir, then make any small edit to that GPO in gpmc.msc so computers apply it again)" 'DarkGray'
+    }
+}
+# Domain GPO objects in AD (status, links, filters, permissions): with -SkipDomainGpo only say what would change.
+function RunGpo([string]$what, [scriptblock]$action) {
+    if ($SkipDomainGpo) { Say "  left alone (-SkipDomainGpo): $what" 'Yellow'; return }
+    Run $what $action
+}
 
 Say "CyberPatriot Harden.ps1  $(if ($DryRun) {'(DRY RUN - nothing will change)'})" 'Cyan'
 Say "Role: $(switch ($productType) { 1 {'Workstation'} 2 {'Domain Controller'} 3 {'Server'} })   OS: $($osInfo.Caption) build $($osInfo.BuildNumber)   User: $meName"
 if ($productType -ne 1 -and [int]$osInfo.BuildNumber -ne 20348) { Say '  Tuned for Server 2022 (build 20348); nearly every step also applies to Server 2016/2019/2025.' 'Yellow' }
 
+# ------------------------------------------------------------------ README critical services (-CriticalService)
+# Rx: the names a README (or Read-Readme.ps1) may use. Svc: its main services (state shown at start and end). Extra: more
+# services it uses. Svc + Extra + every service they depend on are never stopped or disabled. Fw: its built-in inbound
+# firewall rules (by rule Name, the same in every language), enabled only if Harden is about to turn the firewall on.
+$critDef = [ordered]@{
+    RDP   = @{ Rx = '\bRDP\b|\bRDS\b|remote\s*desktop|terminal\s*serv|\bTermService\b'; Svc = @('TermService'); Extra = @('UmRdpService', 'SessionEnv'); Fw = @('RemoteDesktop-UserMode-In-*') }
+    SMB   = @{ Rx = '\bSMB\d?\b|\bCIFS\b|file\s*(and\s*printer\s*)?shar|shared\s*folder|file\s*server|\bLanmanServer\b'; Svc = @('LanmanServer'); Extra = @('LanmanWorkstation'); Fw = @('FPS-SMB-In-TCP') }
+    IIS   = @{ Rx = '\bIIS\b|\bW3SVC\b|web\s*(server|site|publishing)|world\s*wide\s*web|\bHTTPS?\b'; Svc = @('W3SVC'); Extra = @('WAS', 'IISADMIN'); Fw = @('IIS-WebServerRole-HTTP-In-TCP', 'IIS-WebServerRole-HTTPS-In-TCP') }
+    FTP   = @{ Rx = '\bFTPS?\b|\bFTPSVC\b|filezilla'; Svc = @('FTPSVC', 'FileZilla Server', 'filezilla-server'); Extra = @(); Fw = @('IIS-WebServerRole-FTP*') }
+    DNS   = @{ Rx = '\bDNS\b'; Svc = @('DNS'); Extra = @(); Fw = @('DNSSrv-*') }
+    DHCP  = @{ Rx = '\bDHCP'; Svc = @('DHCPServer'); Extra = @(); Fw = @() }
+    AD    = @{ Rx = '^\s*AD\s*$|\bAD\s*DS\b|\bADDS\b|active\s*directory|domain\s*(controller|services)|\bNTDS\b|\bLDAPS?\b|\bKerberos\b'; Svc = @('NTDS', 'Kdc', 'Netlogon', 'ADWS'); Extra = @('DFSR', 'W32Time', 'IsmServ'); Fw = @() }
+    Print = @{ Rx = 'print|spool'; Svc = @('Spooler'); Extra = @(); Fw = @('FPS-SMB-In-TCP', 'FPS-SpoolSvc-In-TCP', 'FPS-RPCSS-In-TCP') }
+    SSH   = @{ Rx = '\bSSHD?\b|open\s*ssh|\bSFTP\b'; Svc = @('sshd'); Extra = @(); Fw = @('OpenSSH-Server-In-TCP') }
+    SQL   = @{ Rx = 'SQL|MariaDB|Postgres'; Svc = @('MSSQLSERVER', 'MSSQL$*', 'MySQL*', 'MariaDB*', 'postgresql*'); Extra = @('SQLSERVERAGENT', 'SQLAgent$*', 'SQLBrowser', 'SQLWriter'); Fw = @() }
+    WinRM = @{ Rx = '\bWinRM\b|\bWS-?Man\b|remote\s*management|PowerShell\s*remoting|PSRemoting'; Svc = @('WinRM'); Extra = @(); Fw = @('WINRM-HTTP-In-TCP*') }
+    SNMP  = @{ Rx = '\bSNMP'; Svc = @('SNMP'); Extra = @('SNMPTRAP'); Fw = @('SNMP-In-UDP*') }
+    SMTP  = @{ Rx = '\bSMTP|\bmail\b|e-?mail|\bPOP3?\b|\bIMAP\b|\bExchange\b|hMail'; Svc = @('SMTPSVC', 'hMailServer', 'MSExchangeTransport'); Extra = @(); Fw = @() }
+}
+# powershell.exe -File passes "RDP,SMB" as one string, so split on commas and semicolons too. One name may match several.
+$critHit = @{}; $critUnknown = @()
+foreach ($t in @($CriticalService | ForEach-Object { "$_" -split '[,;]' } | ForEach-Object { $_.Trim(" `t`"'") } | Where-Object { $_ })) {
+    $hit = @($critDef.Keys | Where-Object { $t -match ('(?i)' + $critDef[$_].Rx) })
+    if ($hit.Count) { foreach ($h in $hit) { $critHit[$h] = $true } } else { $critUnknown += $t }
+}
+if ($critUnknown.Count) {
+    Say "Unknown -CriticalService value(s): $($critUnknown -join ', ')" 'Red'
+    Say "Harden knows: $($critDef.Keys -join ', ')  (full names such as 'Remote Desktop' or 'file sharing' work too)" 'Red'
+    Say 'Nothing was changed. If that README service is none of these, Harden has no special handling for it: run again without it,' 'Red'
+    Say 'and after Harden check that the service still works (Harden turns the firewall on).' 'Red'
+    exit 1
+}
+$critList = @($critDef.Keys | Where-Object { $critHit.ContainsKey($_) })
+function Test-Crit([string]$name) { return ($critList -contains $name) }
+function Say-Kept([string]$name, [string]$what) { Say "  kept for README critical service ${name}: $what" 'Magenta' }
+function Get-CritServices([string]$name, [switch]$WithExtra) {
+    $pats = @($critDef[$name].Svc); if ($WithExtra) { $pats += @($critDef[$name].Extra) }
+    return @(foreach ($pat in $pats) { Get-Service -Name $pat -ErrorAction SilentlyContinue }) | Sort-Object Name -Unique
+}
+function Show-CritStatus {
+    $down = 0
+    foreach ($ck in $critList) {
+        if ($ck -eq 'AD' -and -not $isDC) { Say '  AD: this server is not a domain controller; Active Directory runs on the DC (check it there). Harden changes nothing a domain member needs to reach it.' 'DarkGray'; continue }
+        $svcs = @(Get-CritServices $ck)
+        if (-not $svcs.Count) { Say "  ${ck}: not installed here (none of: $(@($critDef[$ck].Svc) -join ', ')). Check the README's wording." 'Yellow'; continue }
+        $off = @($svcs | Where-Object { [string]$_.Status -ne 'Running' })
+        $down += $off.Count
+        Say "  ${ck}: $(($svcs | ForEach-Object { "$($_.Name) $($_.Status)/$($_.StartType)" }) -join ', ')" $(if ($off.Count) { 'Yellow' } else { 'Green' })
+        foreach ($o in $off) {
+            if ($ck -eq 'RDP') { Say "    $($o.Name) is not running. If the README needs Remote Desktop: turn it on in System Properties > Remote (that starts it)." 'Yellow' }
+            else { Say "    $($o.Name) is not running. If the README needs it: Set-Service $($o.Name) -StartupType Automatic; Start-Service $($o.Name)" 'Yellow' }
+        }
+    }
+    return $down
+}
+# Services of the critical services, and everything they depend on: name (lower case) -> critical service, plus why
+$critSvcKey = @{}; $critSvcWhy = @{}
+foreach ($ck in $critList) {
+    $queue = New-Object System.Collections.Queue
+    foreach ($s in @(Get-CritServices $ck -WithExtra)) {
+        if (-not $critSvcKey.ContainsKey($s.Name.ToLower())) { $critSvcKey[$s.Name.ToLower()] = $ck; $critSvcWhy[$s.Name.ToLower()] = '' }
+        $queue.Enqueue($s)
+    }
+    while ($queue.Count) {
+        $q = $queue.Dequeue()
+        foreach ($d in @(try { $q.ServicesDependedOn } catch { })) {
+            if (-not $d -or $critSvcKey.ContainsKey($d.Name.ToLower())) { continue }
+            $critSvcKey[$d.Name.ToLower()] = $ck; $critSvcWhy[$d.Name.ToLower()] = " ($($q.Name) needs it)"; $queue.Enqueue($d)
+        }
+    }
+}
+if ($critList.Count) {
+    Step "README critical services: $($critList -join ', ')"
+    Say "  Harden keeps these working: their services are never stopped or disabled, and every setting skipped for them says 'kept for README critical service'." 'Magenta'
+    [void](Show-CritStatus)
+} else {
+    Say '  README critical services: none given. If the README lists some, run with -CriticalService (e.g. -CriticalService RDP,SMB).' 'DarkGray'
+}
+if ($SkipDomainGpo -and -not $isDC) { Say '  -SkipDomainGpo only matters on a domain controller; this is not one.' 'DarkGray' }
+
 # ------------------------------------------------------------------ 0. backup
 Step 'Backup current settings'
 if (-not $DryRun) {
-    New-Item -ItemType Directory -Path $backup -Force | Out-Null
+    New-PrivateFolder $backup
     $script:logFile = Join-Path $backup 'harden-log.txt'
     $log | ForEach-Object { Add-Content -LiteralPath $script:logFile -Value $_ -Encoding UTF8 }
     secedit /export /cfg "$backup\secpol-before.inf" /quiet | Out-Null
     auditpol /backup /file:"$backup\auditpol-before.csv" | Out-Null
     netsh advfirewall export "$backup\firewall-before.wfw" | Out-Null
+    # Not Winlogon: it can hold a plain-text DefaultPassword, which Harden removes
     $keys = @{
         'lsa'          = 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa'
         'lanmanserver' = 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
@@ -184,9 +401,31 @@ if (-not $DryRun) {
         'policies-sys' = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies'
         'policies'     = 'HKLM\SOFTWARE\Policies'
         'terminal'     = 'HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server'
+        'session-mgr'  = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager'
+        'netlogon'     = 'HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters'
+        'tcpip'        = 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters'
+        'tcpip6'       = 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters'
+        'netbt'        = 'HKLM\SYSTEM\CurrentControlSet\Services\NetBT\Parameters'
+        'dnscache'     = 'HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters'
+        'ldap'         = 'HKLM\SYSTEM\CurrentControlSet\Services\LDAP'
+        'ntds'         = 'HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Parameters'
+        'dns'          = 'HKLM\SYSTEM\CurrentControlSet\Services\DNS\Parameters'
+        'print'        = 'HKLM\SYSTEM\CurrentControlSet\Control\Print'
+        'wdigest'      = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest'
+        'earlylaunch'  = 'HKLM\SYSTEM\CurrentControlSet\Policies\EarlyLaunch'
+        'remote-assist'= 'HKLM\SYSTEM\CurrentControlSet\Control\Remote Assistance'
+        'mpssvc'       = 'HKLM\SYSTEM\CurrentControlSet\Services\MpsSvc'
+        'mrxsmb20'     = 'HKLM\SYSTEM\CurrentControlSet\Services\mrxsmb20'
+        'ifeo'         = 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
+        'netsh'        = 'HKLM\SOFTWARE\Microsoft\NetSh'
+        'netsh-wow'    = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\NetSh'
+        'hkcu-policies'     = 'HKCU\SOFTWARE\Policies'
+        'hkcu-policies-sys' = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies'
     }
-    foreach ($n in $keys.Keys) { reg export $keys[$n] "$backup\$n.reg" /y | Out-Null }
-    Say "  saved to $backup" 'Green'
+    foreach ($n in $keys.Keys) { if (Test-Path -LiteralPath "Registry::$($keys[$n])") { reg export $keys[$n] "$backup\$n.reg" /y 2>$null | Out-Null } }
+    try { Get-MpPreference -ErrorAction Stop | Format-List | Out-File -LiteralPath "$backup\defender-before.txt" -Encoding UTF8 } catch {}
+    try { Get-SmbServerConfiguration -ErrorAction Stop | Format-List | Out-File -LiteralPath "$backup\smb-before.txt" -Encoding UTF8 } catch {}
+    Say "  saved to $backup (only Administrators, SYSTEM and you can open it)" 'Green'
     Say '  To undo security policy: secedit /configure /db undo.sdb /cfg "<backup>\secpol-before.inf"' 'DarkGray'
     Say '  To undo audit policy:    auditpol /restore /file:"<backup>\auditpol-before.csv"' 'DarkGray'
     Say '  To undo a registry key:  reg import "<backup>\<name>.reg"' 'DarkGray'
@@ -219,6 +458,9 @@ if ($isDC) {
     try {
         Import-Module ActiveDirectory -ErrorAction Stop
         $domObj = Get-ADDomain -ErrorAction Stop
+        if ($domObj.PDCEmulator -and ($domObj.PDCEmulator -split '\.')[0] -ne [Net.Dns]::GetHostName()) {
+            Say "  This DC is not the PDC emulator ($($domObj.PDCEmulator)). The GPO edits below are made here and replicate from here; do not edit the same GPOs on another DC meanwhile." 'Yellow'
+        }
         $gpoDN  = "CN=$ddp,CN=Policies,CN=System,$($domObj.DistinguishedName)"
         $gpoAD  = Get-ADObject -Identity $gpoDN -Properties versionNumber -ErrorAction Stop
         $sysvol = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters' -ErrorAction Stop).SysVol
@@ -247,12 +489,16 @@ if ($isDC) {
             }
         }
         if ($changed.Count -eq 0) { Say '  Default Domain Policy already has the recommended password, lockout and Kerberos values' 'Green' }
-        elseif ($DryRun) { foreach ($c in $changed) { Say "  would set Default Domain Policy $c" 'Yellow' } }
+        elseif ($SkipDomainGpo) {
+            foreach ($c in $changed) { Say "  left alone (-SkipDomainGpo): Default Domain Policy $c" 'Yellow' }
+            Say '  Set these by hand if the README allows: gpmc.msc > Default Domain Policy > Edit > Computer Configuration > Policies >' 'Yellow'
+            Say '    Windows Settings > Security Settings > Account Policies, then gpupdate /force' 'Yellow'
+        }
+        elseif ($DryRun) { foreach ($c in $changed) { Say "  would set Default Domain Policy $c" 'Yellow' }; Say "  (it would first copy this GPO's files to $backup\domain-GPOs\$ddp)" 'Yellow' }
         else {
-            Copy-Item $tmpl (Join-Path $backup 'DefaultDomainPolicy-GptTmpl.inf') -Force
-            Copy-Item $gptIni (Join-Path $backup 'DefaultDomainPolicy-GPT.INI') -Force
+            Backup-GpoFiles $gpoDir   # GptTmpl.inf and GPT.INI; throws if a copy fails, and then nothing below is edited
             [IO.File]::WriteAllText($tmpl, ($lines -join "`r`n"), [Text.Encoding]::Unicode)
-            $ini = [IO.File]::ReadAllText($gptIni)
+            $ini = if (Test-Path -LiteralPath $gptIni) { [IO.File]::ReadAllText($gptIni) } else { "[General]`r`n" }
             $fileVer = if ($ini -match '(?im)^\s*Version\s*=\s*(\d+)') { [int]$Matches[1] } else { 0 }
             $newVer = [Math]::Max($fileVer, [int]$gpoAD.versionNumber) + 1      # +1 = computer-side version
             if ($ini -match '(?im)^\s*Version\s*=') { $ini = [regex]::Replace($ini, '(?im)^(\s*Version\s*=\s*)\d+', "`${1}$newVer") } else { $ini = $ini.TrimEnd() + "`r`nVersion=$newVer`r`n" }
@@ -266,7 +512,8 @@ if ($isDC) {
         Say '  Do it by hand: gpmc.msc > Default Domain Policy > Edit > Computer Configuration > Policies > Windows Settings >' 'Yellow'
         Say '    Security Settings > Account Policies (Password Policy, Account Lockout Policy, Kerberos Policy), then gpupdate /force' 'Yellow'
     }
-    Say '  User Rights on a DC live in GPOs (Default Domain Controllers Policy). The "Domain GPOs" step near the end removes Everyone, Users and single users from the dangerous ones.' 'Yellow'
+    if ($SkipDomainGpo) { Say '  User Rights on a DC live in GPOs (Default Domain Controllers Policy). -SkipDomainGpo: the "Domain GPOs" step near the end only lists what it would change.' 'Yellow' }
+    else { Say '  User Rights on a DC live in GPOs (Default Domain Controllers Policy). The "Domain GPOs" step near the end removes Everyone, Users and single users from the dangerous ones.' 'Yellow' }
 } else {
     $delegation = ''   # workstations and member servers: nobody
     $inf = @"
@@ -309,6 +556,11 @@ SeDenyRemoteInteractiveLogonRight = *S-1-5-32-546
 SeDenyBatchLogonRight = *S-1-5-32-546
 SeDenyServiceLogonRight = *S-1-5-32-546
 "@
+    if ($Production -or (Test-Crit 'SQL')) {   # SQL Server / JVM service accounts may use these (large pages, instant file initialization)
+        $inf = $inf -replace '(?m)^(SeLockMemoryPrivilege|SeManageVolumePrivilege) =[^\r\n]*\r?\n', ''
+        if (Test-Crit 'SQL') { Say-Kept 'SQL' '"Lock pages in memory" and "Perform volume maintenance tasks" left as they are (SQL Server may use them)' }
+        else { Say '  -Production: "Lock pages in memory" and "Perform volume maintenance tasks" left as they are' 'DarkGray' }
+    }
     Say '  Password: min age 1, max age 60, length 14, history 24, complexity on, reversible off'
     Say '  Lockout:  10 attempts, 30 min duration, 30 min reset   (below 5 has been scored as a PENALTY)'
     Say '  Rights:   Act as OS / Credential Manager / Create token / Delegation = nobody; Debug, Take ownership, Load driver = Administrators; Guests denied logon'
@@ -335,6 +587,16 @@ Run 'enable Success+Failure auditing on every subcategory (auditpol)' {
         $cats = '{69979848-797A-11D9-BED3-505054503030},{69979849-797A-11D9-BED3-505054503030},{6997984A-797A-11D9-BED3-505054503030},{6997984B-797A-11D9-BED3-505054503030},{6997984C-797A-11D9-BED3-505054503030},{6997984D-797A-11D9-BED3-505054503030},{6997984E-797A-11D9-BED3-505054503030},{6997984F-797A-11D9-BED3-505054503030},{69979850-797A-11D9-BED3-505054503030}'
         auditpol /set /category:$cats /success:enable /failure:enable | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "auditpol exit $LASTEXITCODE" }
+    }
+}
+if ($Production) {
+    # Filtering Platform Packet Drop / Connection (events 5152/5156/5157): one event per connection, which fills the
+    # Security log on a busy server within minutes. CIS does not ask for them. By GUID, so any language of Windows.
+    Run 'turn off Filtering Platform Packet Drop and Connection auditing (-Production: they flood the Security log)' {
+        foreach ($g in '{0CCE9225-69AE-11D9-BED3-505054503030}', '{0CCE9226-69AE-11D9-BED3-505054503030}') {
+            auditpol /set "/subcategory:$g" /success:disable /failure:disable | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "auditpol exit $LASTEXITCODE" }
+        }
     }
 }
 
@@ -367,7 +629,7 @@ Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters' 'SignSecur
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters' 'RequireStrongKey' 1
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\LDAP' 'LDAPClientIntegrity' 1
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Providers\LanMan Print Services\Servers' 'AddPrinterDrivers' 1
-Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' 'ClearPageFileAtShutdown' 1
+if (-not $Production) { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' 'ClearPageFileAtShutdown' 1 }   # slow shutdowns with a lot of RAM
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel' 'DisableExceptionChainValidation' 0   # SEHOP (CIS MSS)
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel' 'ObCaseInsensitive' 1
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' 'ProtectionMode' 1
@@ -382,7 +644,12 @@ Set-Reg $SY 'EnableLUA' 1
 Set-Reg $SY 'ConsentPromptBehaviorAdmin' 2     # prompt for consent on the secure desktop
 Set-Reg $SY 'ConsentPromptBehaviorUser' 0      # standard users: automatically deny elevation
 Set-Reg $SY 'PromptOnSecureDesktop' 1
-Set-Reg $SY 'FilterAdministratorToken' 1
+# With LocalAccountTokenFilterPolicy 0 (below): no remote admin with ANY local account. That includes WinRM, so on a member
+# server where WinRM is a README critical service both stay as they are (domain accounts are not filtered: a DC keeps them).
+if (-not $Production) {
+    if ((Test-Crit 'WinRM') -and -not $isDC) { Say-Kept 'WinRM' 'FilterAdministratorToken left as it is (with it, remote management as the built-in Administrator gets a filtered token and fails)' }
+    else { Set-Reg $SY 'FilterAdministratorToken' 1 }
+}
 Set-Reg $SY 'EnableInstallerDetection' 1
 Set-Reg $SY 'EnableSecureUIAPaths' 1
 Set-Reg $SY 'EnableVirtualization' 1
@@ -394,6 +661,7 @@ Set-Reg $SY 'ShutdownWithoutLogon' 0
 $LSA = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
 Set-Reg $LSA 'ForceGuest' 0                                   # sharing model: Classic, not Guest only
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' 'SafeDllSearchMode' 1
+Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' 'CWDIllegalInDllSearch' 2   # no DLLs from a WebDAV/UNC current directory (KB2264107)
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters' 'DisablePasswordChange' 0
 Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer' 'EnableUserControl' 0
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters' 'AllowInsecureGuestAuth' 0
@@ -409,6 +677,7 @@ Set-Reg $PNP 'RestrictDriverInstallationToAdministrators' 1
 Set-Reg $PNP 'NoWarningNoElevationOnInstall' 0
 Set-Reg $PNP 'UpdatePromptSettings' 0
 Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' 'EnableMulticast' 0   # LLMNR off (name-poisoning attacks)
+Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters' 'EnableMDNS' 0   # mDNS off (same poisoning attacks)
 # Network stack (MSS settings in the CIS benchmark)
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' 'DisableIPSourceRouting' 2
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters' 'DisableIPSourceRouting' 2
@@ -434,9 +703,11 @@ $NC = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Network Connections'
 Set-Reg $NC 'NC_AllowNetBridge_NLA' 0
 Set-Reg $NC 'NC_ShowSharedAccessUI' 0
 Set-Reg $NC 'NC_StdDomainUserSetLocation' 1
-if (-not $isDC) {
-    Set-Reg $SY 'LocalAccountTokenFilterPolicy' 0   # UAC remote restrictions for local accounts (stops pass-the-hash with a local admin)
+if (-not $isDC -and -not $Production) {
+    if (Test-Crit 'WinRM') { Say-Kept 'WinRM' 'LocalAccountTokenFilterPolicy left as it is (remote management with a local admin account keeps working)' }
+    else { Set-Reg $SY 'LocalAccountTokenFilterPolicy' 0 }   # UAC remote restrictions for local accounts (stops pass-the-hash with a local admin)
 }
+if ($Production) { Say '  -Production: FilterAdministratorToken and LocalAccountTokenFilterPolicy left as they are (remote admin with local accounts keeps working)' 'DarkGray' }
 if ($isDC) {
     Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters' 'LDAPServerIntegrity' 2   # require LDAP signing
     Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters' 'LdapEnforceChannelBinding' 2   # LDAPS channel binding: always (CIS DC)
@@ -489,7 +760,7 @@ foreach ($nk in 'HKLM:\SOFTWARE\Microsoft\NetSh', 'HKLM:\SOFTWARE\WOW6432Node\Mi
         $v = [Environment]::ExpandEnvironmentVariables([string]$k.GetValue($n)).Trim('"')
         $plain = $v -notmatch '\\'
         $f = if ($plain) { Join-Path $env:SystemRoot "System32\$v" } else { $v }
-        $inSys = $f -match '^(?i)C:\\Windows\\(System32|SysWOW64)\\[^\\]+$'
+        $inSys = $f -match ('^(?i)' + [regex]::Escape($env:SystemRoot.TrimEnd('\')) + '\\(System32|SysWOW64)\\[^\\]+$')   # Windows may not be on C:
         if ($plain -and -not (Test-Path -LiteralPath $f)) { continue }   # a Windows helper this server lacks (wlancfg.dll...)
         if ($inSys -and (Test-Path -LiteralPath $f) -and (Get-AuthenticodeSignature -LiteralPath $f).Status -eq 'Valid') { continue }
         Remove-RegValue $nk $n
@@ -564,7 +835,27 @@ foreach ($fs in 'BFE','MpsSvc') {
         Run "$fs -> Automatic and started (the firewall needs it; was $($svc.StartType)/$($svc.Status))" { Set-Service $fs -StartupType Automatic -ErrorAction Stop; Start-Service $fs -ErrorAction Stop }
     }
 }
-Run 'enable Domain/Private/Public profiles' { Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True -DefaultInboundAction Block -DefaultOutboundAction Allow -LogBlocked True -LogAllowed True -LogMaxSizeKilobytes 16384 }
+# README critical services: turning the firewall on (inbound default Block) must not cut them off. Only if a profile is off
+# or allows all inbound now: enable each one's own built-in Windows inbound rule that exists and is off. Nothing new is created.
+if ($critList.Count) {
+    $fwOpen = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { [string]$_.Enabled -ne 'True' -or [string]$_.DefaultInboundAction -eq 'Allow' })
+    $rdpAllowed = ((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction SilentlyContinue).fDenyTSConnections -eq 0)
+    foreach ($ck in $critList) {
+        if (-not $fwOpen.Count) { break }
+        if (-not @(Get-CritServices $ck).Count) { continue }   # not installed: nothing to keep reachable
+        if ($ck -eq 'RDP' -and -not $rdpAllowed) { continue }   # Remote Desktop is off: Harden never turns it on
+        $fwRules = @(foreach ($pat in @($critDef[$ck].Fw)) { Get-NetFirewallRule -Name $pat -ErrorAction SilentlyContinue }) |
+            Where-Object { [string]$_.Direction -eq 'Inbound' -and [string]$_.Action -eq 'Allow' } | Sort-Object Name -Unique
+        $fwOff = @($fwRules | Where-Object { [string]$_.Enabled -ne 'True' } | ForEach-Object { $_.Name })
+        if ($fwOff.Count) {
+            Run "enable the built-in firewall rule(s) $($fwOff -join ', ') before the firewall is turned on, so README critical service $ck stays reachable" { Enable-NetFirewallRule -Name $fwOff -ErrorAction Stop }
+        } elseif (-not @($fwRules).Count) {
+            Say "  README critical service ${ck}: Windows has no built-in firewall rule for it here. After this step, check it still answers from another computer; if not, allow its port in wf.msc > Inbound Rules." 'Yellow'
+        }
+    }
+}
+$logAllowed = if ($Production) { 'False' } else { 'True' }   # -Production: logging every allowed connection thrashes a busy server's disk
+Run "enable Domain/Private/Public profiles (log blocked$(if (-not $Production) { ' and allowed' }) connections)" { Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True -DefaultInboundAction Block -DefaultOutboundAction Allow -LogBlocked True -LogAllowed $logAllowed -LogMaxSizeKilobytes 16384 }
 foreach ($pp in 'DomainProfile','PrivateProfile','PublicProfile') {
     $k = Get-Item -LiteralPath "HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall\$pp" -ErrorAction SilentlyContinue
     if ($k -and $null -ne $k.GetValue('EnableFirewall', $null)) { Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall\$pp" 'EnableFirewall' 1 }
@@ -610,9 +901,12 @@ if ($defReady) {
         Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -PUAProtection Enabled -ErrorAction Stop
     }
     Remove-RegValue "$dp\Spynet" 'SpynetReporting'
+    Remove-RegValue "$dp\Spynet" 'DisableBlockAtFirstSeen'
     Run 'cloud-delivered protection on, send safe samples automatically' { Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -ErrorAction Stop }
+    # Its own step, only when it is off, so a problem with it can never cost the cloud protection setting above
+    if ($mpp -and $mpp.DisableBlockAtFirstSeen) { Run 'block at first sight on' { Set-MpPreference -DisableBlockAtFirstSeen $false -ErrorAction Stop } }
     # Attack Surface Reduction rules that do not interfere with normal admin work or the scoring engine.
-    # Left out on purpose: PSExec/WMI process creation, prevalence/age check, ransomware heuristic (can block README apps or tools).
+    # Not in Block mode on purpose: PSExec/WMI process creation, prevalence/age check (Audit mode below), ransomware heuristic (can block README apps or tools).
     $asr = [ordered]@{
         '9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2' = 'Block credential stealing from LSASS'
         'be9ba2d9-53ea-4cdc-84e5-9b1eeee46550' = 'Block executable content from email client and webmail'
@@ -631,6 +925,17 @@ if ($defReady) {
     Run "enable $($asr.Count) Attack Surface Reduction rules in Block mode" {
         Add-MpPreference -AttackSurfaceReductionRules_Ids @($asr.Keys) -AttackSurfaceReductionRules_Actions @($asr.Keys | ForEach-Object { 'Enabled' }) -ErrorAction Stop
     }
+    # These two can block admin tools (PsExec, WMI, SCCM) or a new README program, so Audit mode: they only log (event 1122).
+    # Only when not set yet, so a rule someone put in Block mode stays in Block mode.
+    $asrAudit = [ordered]@{ 'd1e49aac-8f56-4280-b9ba-993a6d77406c' = 'PSExec/WMI process creation'; '01443614-cd74-433a-b99e-2ecdc07bfc25' = 'executables failing the prevalence/age check' }
+    $mpA = Get-MpPreference -ErrorAction SilentlyContinue
+    $aIds = @(@($mpA.AttackSurfaceReductionRules_Ids) | ForEach-Object { "$_".ToLower() }); $aActs = @($mpA.AttackSurfaceReductionRules_Actions)
+    $toAudit = @($asrAudit.Keys | Where-Object { $j = [array]::IndexOf($aIds, $_); $j -lt 0 -or [int]$aActs[$j] -eq 0 })
+    if ($toAudit.Count) {
+        Run "add ASR rules in Audit mode (log only, never block): $(($toAudit | ForEach-Object { $asrAudit[$_] }) -join '; ')" {
+            Add-MpPreference -AttackSurfaceReductionRules_Ids $toAudit -AttackSurfaceReductionRules_Actions @($toAudit | ForEach-Object { 'AuditMode' }) -ErrorAction Stop
+        }
+    }
 }
 $ex = Get-MpPreference
 # An extension exclusion for a program or script type makes Defender ignore every such file (KaliPatriot's
@@ -645,6 +950,8 @@ $ex = Get-MpPreference
 foreach ($kind in 'ExclusionPath', 'ExclusionProcess') {
     foreach ($x in @($ex.$kind) | Where-Object { $_ -and $_ -match '(?i)\.(exe|dll|ps1|bat|cmd|vbs|js|scr|sys|com|hta)$' -and $_ -notmatch $engineRx }) {
         $xe = [Environment]::ExpandEnvironmentVariables($x)
+        # A bare name (sqlservr.exe) or a wildcard (C:\App\*.exe) is not one file whose signature can be checked: left for review below
+        if ($xe -match '[*?]' -or $xe -notmatch '^([A-Za-z]:\\|\\\\)') { continue }
         $signed = (Test-Path -LiteralPath $xe) -and (Get-AuthenticodeSignature -LiteralPath $xe).Status -eq 'Valid'
         if ($signed) { continue }
         $x2 = $x; $k2 = $kind
@@ -669,6 +976,14 @@ Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' 'NoAutoplayfornonVo
 Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' 'EnableSmartScreen' 1
 Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Attachments' 'SaveZoneInformation' 2   # 2 = keep zone info ("Do not preserve zone information" = Disabled)
 Set-Reg 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Attachments' 'SaveZoneInformation' 2
+# HKCU is only the account running this. Fix the same two planted values (and AlwaysInstallElevated from step 4) in every
+# other LOADED user hive (signed-in users, running services). Hives of users who are not signed in are not loaded or changed.
+foreach ($uh in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' -and $_.PSChildName -ne $meSid })) {
+    foreach ($uv in @(@('SOFTWARE\Policies\Microsoft\Windows\Installer', 'AlwaysInstallElevated', 0), @('SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Attachments', 'SaveZoneInformation', 2))) {
+        $uk = Get-Item -LiteralPath "Registry::HKEY_USERS\$($uh.PSChildName)\$($uv[0])" -ErrorAction SilentlyContinue
+        if ($uk -and $null -ne $uk.GetValue($uv[1], $null)) { Set-Reg "Registry::HKEY_USERS\$($uh.PSChildName)\$($uv[0])" $uv[1] $uv[2] }   # only where planted: no new keys in other users' hives
+    }
+}
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance' 'fAllowToGetHelp' 0
 Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' 'fAllowUnsolicited' 0   # no unsolicited Remote Assistance offers
 Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' 'fAllowToGetHelp' 0
@@ -679,11 +994,19 @@ foreach ($escId in '{A509B1A7-37EF-4b3f-8CFC-4F3A74704073}', '{A509B1A8-37EF-4b3
 }
 # WinRM: no Basic auth, no unencrypted traffic (does not turn WinRM on or off)
 foreach ($side in 'Service','Client') {
+    if ($side -eq 'Service' -and (Test-Crit 'WinRM')) { continue }   # a README client may sign in to this server that way
     Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WinRM\$side" 'AllowBasic' 0
     Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WinRM\$side" 'AllowUnencryptedTraffic' 0
 }
 Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WinRM\Client' 'AllowDigest' 0
-Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service' 'DisableRunAs' 1   # WinRM may not store RunAs credentials
+$wrs = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WinRM\Service'
+if (Test-Crit 'WinRM') {
+    Say-Kept 'WinRM' 'WinRM service policies AllowBasic, AllowUnencryptedTraffic and DisableRunAs not changed (a README client may sign in that way); this computer as a WinRM client is still secured'
+    $wrk = Get-Item -LiteralPath $wrs -ErrorAction SilentlyContinue
+    if ($wrk -and ($wrk.GetValue('AllowBasic', 0) -eq 1 -or $wrk.GetValue('AllowUnencryptedTraffic', 0) -eq 1)) {
+        Say "    The WinRM service accepts Basic and/or unencrypted logins now. If no README client needs that: Set-ItemProperty '$wrs' AllowBasic 0; Set-ItemProperty '$wrs' AllowUnencryptedTraffic 0" 'Yellow'
+    }
+} else { Set-Reg $wrs 'DisableRunAs' 1 }   # WinRM may not store RunAs credentials
 $hp = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths'
 foreach ($share in '\\*\SYSVOL','\\*\NETLOGON') {
     # reg.exe because the value name contains * (PowerShell would treat it as a wildcard)
@@ -692,7 +1015,17 @@ foreach ($share in '\\*\SYSVOL','\\*\NETLOGON') {
 
 # ------------------------------------------------------------------ 8. SMB
 Step 'SMB (SMBv1 off, signing on; SMBv2/3 left alone)'
-Run 'disable SMBv1 on the SMB server, require signing, encrypt SMB traffic' { Set-SmbServerConfiguration -EnableSMB1Protocol $false -RequireSecuritySignature $true -EnableSecuritySignature $true -EncryptData $true -Force -ErrorAction Stop }
+# EncryptData rejects clients that cannot encrypt (SMB 2.x: Windows 7/2008 R2, old Samba, scanners). Fine on an image;
+# -Production lets them connect unencrypted (still signed) instead. Client signing is the LanmanWorkstation values in step 3.
+$smbSet = @{ EnableSMB1Protocol = $false; RequireSecuritySignature = $true; EnableSecuritySignature = $true; EncryptData = $true; Force = $true; ErrorAction = 'Stop' }
+if ($Production) { $smbSet.RejectUnencryptedAccess = $false }
+$smbWhat = "disable SMBv1 on the SMB server, require signing, encrypt SMB traffic$(if ($Production) { ' (clients that cannot encrypt still allowed)' })"
+if (Test-Crit 'SMB') {
+    $smbSet.Remove('EncryptData'); $smbSet.Remove('RejectUnencryptedAccess')
+    $smbWhat = 'disable SMBv1 on the SMB server, require signing'
+    Say-Kept 'SMB' 'SMB encryption not forced and RejectUnencryptedAccess not changed (clients that cannot encrypt keep working); SMBv1 off and signing still apply'
+}
+Run $smbWhat { Set-SmbServerConfiguration @smbSet }
 $mrx = (Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\mrxsmb20' -ErrorAction SilentlyContinue)
 Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'DisableCompression' 1   # SMBGhost workaround (scored on Mushroom Kingdom)
 if ($mrx -and $mrx.GetValue('Start', $null) -eq 4) { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Services\mrxsmb20' 'Start' 2; Say '  SMBv2/3 client driver was disabled (a past 5-point penalty) - re-enabled, reboot needed' 'Yellow' }
@@ -705,6 +1038,10 @@ $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $rdpOn = ((Get-ItemProperty -LiteralPath $ts -ErrorAction SilentlyContinue).fDenyTSConnections -eq 0)
 if ($rdpOn) { Say '  RDP is ON - leaving it on (README decides). Securing it:' }
 else        { Say '  RDP is OFF - leaving it off. If the README lists RDP, turn it on in System Properties > Remote. Applying the secure settings anyway:' 'Yellow' }
+if (Test-Crit 'RDP') {
+    Say-Kept 'RDP' 'Remote Desktop on/off, its port and who may connect are not changed; only NLA, TLS and encryption are set below'
+    if (-not $rdpOn) { Say '  RDP is a README critical service but it is OFF: turn it on in System Properties > Remote (Harden never does).' 'Red' }
+}
 Set-Reg "$ts\WinStations\RDP-Tcp" 'UserAuthentication' 1   # Network Level Authentication
 Set-Reg "$ts\WinStations\RDP-Tcp" 'SecurityLayer' 2        # TLS
 Set-Reg "$ts\WinStations\RDP-Tcp" 'MinEncryptionLevel' 3   # High
@@ -722,7 +1059,8 @@ if ($rdpOn) { Say '  Also decide who may use RDP: Remote Desktop Users group / "
 Step 'Windows Update'
 $wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
 Set-Reg "$wu\AU" 'NoAutoUpdate' 0
-Set-Reg "$wu\AU" 'AUOptions' 4      # auto download and schedule the install
+if ($Production) { Set-Reg "$wu\AU" 'AUOptions' 3 }   # download and notify: a real server is not restarted at 3 AM by itself
+else { Set-Reg "$wu\AU" 'AUOptions' 4 }               # auto download and schedule the install (the scored value)
 Remove-RegValue $wu 'DisableWindowsUpdateAccess'
 Remove-RegValue $wu 'DoNotConnectToWindowsUpdateInternetLocations'
 foreach ($svc in 'wuauserv','UsoSvc','BITS') {
@@ -816,7 +1154,8 @@ foreach ($n in 'W32Time','CryptSvc') {
 if (-not $KeepServices) {
     Step 'Services that are always a risk on a CyberPatriot server (-KeepServices skips this)'
     # Remote Registry starts automatically on Windows Server (it is disabled on Windows 10/11) and is a classic scored item.
-    $offList = [ordered]@{ 'RemoteRegistry' = 'Remote Registry'; 'SSDPSRV' = 'SSDP Discovery'; 'upnphost' = 'UPnP Device Host'; 'simptcp' = 'Simple TCP/IP Services' }
+    # WebClient (only there with the WebDAV Redirector feature) lets an attacker coerce NTLM over HTTP and relay it
+    $offList = [ordered]@{ 'RemoteRegistry' = 'Remote Registry'; 'SSDPSRV' = 'SSDP Discovery'; 'upnphost' = 'UPnP Device Host'; 'simptcp' = 'Simple TCP/IP Services'; 'WebClient' = 'WebClient (WebDAV)' }
     if ($isDC) {
         # Microsoft and CIS: no Print Spooler on a domain controller (PrintNightmare). Kept when the DC shares a printer.
         $sharedPrinters = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers' -ErrorAction SilentlyContinue | Where-Object { ([int]$_.GetValue('Attributes', 0) -band 0x8) -ne 0 })
@@ -826,6 +1165,7 @@ if (-not $KeepServices) {
     foreach ($n in @($offList.Keys)) {
         $s = Get-Service $n -ErrorAction SilentlyContinue
         if (-not $s -or ($s.StartType -eq 'Disabled' -and $s.Status -eq 'Stopped')) { continue }
+        if ($critSvcKey.ContainsKey($n.ToLower())) { Say-Kept $critSvcKey[$n.ToLower()] "$($offList[$n]) ($n) not stopped or disabled$($critSvcWhy[$n.ToLower()])"; continue }
         $n2 = $n
         Run "$($offList[$n]) ($n): $($s.Status)/$($s.StartType) -> Stopped/Disabled  (undo: Set-Service $n -StartupType Automatic; Start-Service $n)" {
             Stop-Service $n2 -Force -ErrorAction SilentlyContinue
@@ -844,7 +1184,10 @@ if (Get-Service W3SVC -ErrorAction SilentlyContinue) {
         if ($isWeb) {
             $db = Get-WebConfigurationProperty -Filter /system.webServer/directoryBrowse -Name enabled -PSPath $ps -ErrorAction SilentlyContinue
             if ($null -ne $db -and $db.PSObject.Properties['Value']) { $db = $db.Value }
-            if ($db -eq $true) { Run "site $($site.Name): directory browsing off" { Set-WebConfigurationProperty -Filter /system.webServer/directoryBrowse -Name enabled -Value $false -PSPath $ps -ErrorAction Stop } }
+            if ($db -eq $true) {
+                Run "site $($site.Name): directory browsing off" { Set-WebConfigurationProperty -Filter /system.webServer/directoryBrowse -Name enabled -Value $false -PSPath $ps -ErrorAction Stop }
+                if (Test-Crit 'IIS') { Say "    IIS is a README critical service: open site '$($site.Name)' in a browser now. If a folder only listed files and now gives 403, turn directory browsing back on for that folder only." 'Yellow' }
+            }
             $em = Get-WebConfigurationProperty -Filter /system.webServer/httpErrors -Name errorMode -PSPath $ps -ErrorAction SilentlyContinue
             if ($null -ne $em -and $em.PSObject.Properties['Value']) { $em = $em.Value }
             # Custom, not DetailedLocalOnly: Mushroom Kingdom's guide scores "Custom error pages"
@@ -864,7 +1207,7 @@ if (Get-Service W3SVC -ErrorAction SilentlyContinue) {
 }
 
 # ------------------------------------------------------------------ 12e. browsers
-$chromeExe = @('C:\Program Files\Google\Chrome\Application\chrome.exe','C:\Program Files (x86)\Google\Chrome\Application\chrome.exe') | Where-Object { Test-Path $_ }
+$chromeExe = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path -LiteralPath $_ }
 if ($chromeExe) {
     Step 'Google Chrome policies (chrome://policy to confirm)'
     $cp = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
@@ -886,6 +1229,21 @@ Say '  Firefox: change settings inside the browser (Settings > Privacy & Securit
 
 # ------------------------------------------------------------------ 13. accounts
 Step 'Built-in accounts and per-user flags'
+# Accounts a service or a scheduled task (stored password / S4U) runs as. Images are built months before the round, so with
+# a 60-day maximum age "password expires" can mean "expired now", and that service or task stops at its next start.
+$runsAs = @{}
+if (-not $SkipUserFlags) {
+    foreach ($s in @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue)) {
+        $sn = [string]$s.StartName
+        if ($sn -and $sn -notmatch '^(?i)(LocalSystem|NT AUTHORITY\\|NT SERVICE\\)') { $runsAs[(($sn -split '\\')[-1] -split '@')[0].ToLower()] = "service $($s.Name)" }
+    }
+    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+        $tu = [string]$t.Principal.UserId
+        if ($tu -and "$($t.Principal.LogonType)" -in 'Password', 'S4U', 'InteractiveOrPassword' -and $tu -notmatch '^(?i)(SYSTEM|LOCAL SERVICE|NETWORK SERVICE|S-1-5-(18|19|20))$') {
+            $runsAs[(($tu -split '\\')[-1] -split '@')[0].ToLower()] = "scheduled task $($t.TaskPath)$($t.TaskName)"
+        }
+    }
+}
 if (-not $isDC) {
     $guest = Get-LocalUser | Where-Object { $_.SID.Value -like '*-501' }
     if ($guest -and $guest.Enabled) { Run "disable Guest account '$($guest.Name)'" { Disable-LocalUser -SID $guest.SID -ErrorAction Stop } }
@@ -896,8 +1254,12 @@ if (-not $isDC) {
     }
     if (-not $SkipUserFlags) {
         foreach ($u in Get-LocalUser | Where-Object { $_.Enabled -and $_.SID.Value -notmatch '-(500|501|503|504)$' -and $_.Name -notmatch $engineUserRx }) {
-            if (-not $u.PasswordExpires -or -not $u.UserMayChangePassword) {
-                Run "user $($u.Name): password expires, user may change password" { Set-LocalUser -SID $u.SID -PasswordNeverExpires $false -UserMayChangePassword $true -ErrorAction Stop }
+            $svcBy = $runsAs[$u.Name.ToLower()]; if (-not $svcBy) { $svcBy = $runsAs[$u.SID.Value.ToLower()] }
+            $setExp = -not $u.PasswordExpires
+            if ($setExp -and $svcBy) { Say "  user $($u.Name): password never expires - LEFT ALONE, $svcBy runs as this account (an expired password would stop it). Decide yourself." 'Yellow'; $setExp = $false }
+            if ($setExp -or -not $u.UserMayChangePassword) {
+                $lu = @{ UserMayChangePassword = $true; ErrorAction = 'Stop' }; if ($setExp) { $lu.PasswordNeverExpires = $false }
+                Run "user $($u.Name): $(if ($setExp) { 'password expires, ' })user may change password" { Set-LocalUser -SID $u.SID @lu }
             }
             if (-not $u.PasswordRequired) {
                 Run "user $($u.Name): password required" { net user "$($u.Name)" /passwordreq:yes | Out-Null; if ($LASTEXITCODE -ne 0) { throw "net user exit $LASTEXITCODE" } }
@@ -919,8 +1281,9 @@ if (-not $isDC) {
                                                             if ((Get-ADUser $u -Properties PasswordNotRequired).PasswordNotRequired) { throw 'still set after the change - the account probably has a blank password; give it a strong password, then try again' } } }
             if ($u.DoesNotRequirePreAuth)             { Run "AD $($u.SamAccountName): require Kerberos pre-auth"    { Set-ADAccountControl $u -DoesNotRequirePreAuth $false -ErrorAction Stop } }
             if ($u.AllowReversiblePasswordEncryption) { Run "AD $($u.SamAccountName): no reversible encryption"     { Set-ADUser $u -AllowReversiblePasswordEncryption $false -ErrorAction Stop } }
-            if ($u.PasswordNeverExpires -and -not $u.ServicePrincipalName) { Run "AD $($u.SamAccountName): password expires" { Set-ADUser $u -PasswordNeverExpires $false -ErrorAction Stop } }
-            elseif ($u.PasswordNeverExpires) { Say "  AD $($u.SamAccountName) has an SPN (service account?) - left PasswordNeverExpires alone, decide yourself" 'Yellow' }
+            $svcBy = $runsAs[$u.SamAccountName.ToLower()]
+            if ($u.PasswordNeverExpires -and -not $u.ServicePrincipalName -and -not $svcBy) { Run "AD $($u.SamAccountName): password expires" { Set-ADUser $u -PasswordNeverExpires $false -ErrorAction Stop } }
+            elseif ($u.PasswordNeverExpires) { Say "  AD $($u.SamAccountName) $(if ($svcBy) { "is the account $svcBy runs as" } else { 'has an SPN (service account?)' }) - left PasswordNeverExpires alone, decide yourself" 'Yellow' }
             if ($u.TrustedForDelegation)              { Run "AD $($u.SamAccountName): not trusted for (unconstrained) delegation" { Set-ADAccountControl $u -TrustedForDelegation $false -ErrorAction Stop } }
             if ([int]$u.userAccountControl -band 0x200000) { Run "AD $($u.SamAccountName): stop using DES-only Kerberos keys" { Set-ADAccountControl $u -UseDESKeyOnly $false -ErrorAction Stop } }
             if ($u.Enabled -and $u.CannotChangePassword) { Run "AD $($u.SamAccountName): user may change password" { Set-ADUser $u -CannotChangePassword $false -ErrorAction Stop } }
@@ -978,11 +1341,11 @@ if ($isDC) {
       & $part "default GPO {$($pair[0])} status and link" {
             $gpo = Get-GPO -Guid $pair[0] -ErrorAction SilentlyContinue
             if (-not $gpo) { Say "  GPO {$($pair[0])} is missing - rebuild it with: dcgpofix /target:both (then re-run Harden.ps1)" 'Red'; return }
-            if ([string]$gpo.GpoStatus -ne 'AllSettingsEnabled') { $g2 = $gpo; Run "GPO '$($gpo.DisplayName)': status $($gpo.GpoStatus) -> AllSettingsEnabled" { $g2.GpoStatus = 'AllSettingsEnabled' } }
+            if ([string]$gpo.GpoStatus -ne 'AllSettingsEnabled') { $g2 = $gpo; RunGpo "GPO '$($gpo.DisplayName)': status $($gpo.GpoStatus) -> AllSettingsEnabled" { $g2.GpoStatus = 'AllSettingsEnabled' } }
             $tgt = $pair[1]
             $lk = @((Get-GPInheritance -Target $tgt -ErrorAction Stop).GpoLinks | Where-Object { $_.GpoId -eq $gpo.Id })
-            if (-not $lk.Count) { $g2 = $gpo; Run "link GPO '$($gpo.DisplayName)' to $tgt again" { New-GPLink -Guid $g2.Id -Target $tgt -LinkEnabled Yes -ErrorAction Stop | Out-Null } }
-            elseif (-not $lk[0].Enabled) { $g2 = $gpo; Run "enable the link of GPO '$($gpo.DisplayName)' on $tgt" { Set-GPLink -Guid $g2.Id -Target $tgt -LinkEnabled Yes -ErrorAction Stop | Out-Null } }
+            if (-not $lk.Count) { $g2 = $gpo; RunGpo "link GPO '$($gpo.DisplayName)' to $tgt again" { New-GPLink -Guid $g2.Id -Target $tgt -LinkEnabled Yes -ErrorAction Stop | Out-Null } }
+            elseif (-not $lk[0].Enabled) { $g2 = $gpo; RunGpo "enable the link of GPO '$($gpo.DisplayName)' on $tgt" { Set-GPLink -Guid $g2.Id -Target $tgt -LinkEnabled Yes -ErrorAction Stop | Out-Null } }
       }
       & $part "default GPO {$($pair[0])} filters, path, extensions" {
             # Other ways a default GPO silently stops applying: a WMI filter, its files moved elsewhere, the security
@@ -991,15 +1354,15 @@ if ($isDC) {
             $gDN = "CN={$($pair[0])},CN=Policies,CN=System,$($domObj.DistinguishedName)"
             $gObj = Get-ADObject -Identity $gDN -Properties gPCWQLFilter, gPCFileSysPath, gPCMachineExtensionNames -ErrorAction Stop
             $gn = $gpo.DisplayName
-            if ($gObj.gPCWQLFilter) { Run "GPO '$gn': remove WMI filter $($gObj.gPCWQLFilter)" { Set-ADObject -Identity $gDN -Clear gPCWQLFilter -ErrorAction Stop } }
+            if ($gObj.gPCWQLFilter) { RunGpo "GPO '$gn': remove WMI filter $($gObj.gPCWQLFilter)" { Set-ADObject -Identity $gDN -Clear gPCWQLFilter -ErrorAction Stop } }
             $stdPath = "\\$($domObj.DNSRoot)\SysVol\$($domObj.DNSRoot)\Policies\{$($pair[0])}"
-            if ($gObj.gPCFileSysPath -and $gObj.gPCFileSysPath -ne $stdPath) { Run "GPO '$gn': files point to $($gObj.gPCFileSysPath) -> $stdPath" { Set-ADObject -Identity $gDN -Replace @{ gPCFileSysPath = $stdPath } -ErrorAction Stop } }
+            if ($gObj.gPCFileSysPath -and $gObj.gPCFileSysPath -ne $stdPath) { RunGpo "GPO '$gn': files point to $($gObj.gPCFileSysPath) -> $stdPath" { Set-ADObject -Identity $gDN -Replace @{ gPCFileSysPath = $stdPath } -ErrorAction Stop } }
             $secCse = '[{827D319E-6EAC-11D2-A4EA-00C04F79F83A}{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}]'   # Security Settings extension + its editor
             $ext = [string]$gObj.gPCMachineExtensionNames
             if ($ext -notmatch '827D319E-6EAC-11D2-A4EA-00C04F79F83A') {
                 $pairs = @([regex]::Matches($ext, '\[[^\]]+\]') | ForEach-Object { $_.Value }) + $secCse | Sort-Object -Unique
                 $newExt = $pairs -join ''
-                Run "GPO '$gn': security settings extension missing from gPCMachineExtensionNames - added (without it the GPO's password policy and user rights are skipped)" { Set-ADObject -Identity $gDN -Replace @{ gPCMachineExtensionNames = $newExt } -ErrorAction Stop }
+                RunGpo "GPO '$gn': security settings extension missing from gPCMachineExtensionNames - added (without it the GPO's password policy and user rights are skipped)" { Set-ADObject -Identity $gDN -Replace @{ gPCMachineExtensionNames = $newExt } -ErrorAction Stop }
             }
       }
       & $part "default GPO {$($pair[0])} permissions" {
@@ -1007,13 +1370,13 @@ if ($isDC) {
             $gn = $gpo.DisplayName
             $gDN = "CN={$($pair[0])},CN=Policies,CN=System,$($domObj.DistinguishedName)"
             $perm = Get-GPPermission -Guid $gpo.Id -TargetName 'Authenticated Users' -TargetType Group -ErrorAction SilentlyContinue
-            if (-not $perm -or [string]$perm.Permission -notmatch 'GpoApply|GpoEdit') { $g2 = $gpo; Run "GPO '$gn': give Authenticated Users Read + Apply again (security filtering removed it)" { Set-GPPermission -Guid $g2.Id -TargetName 'Authenticated Users' -TargetType Group -PermissionLevel GpoApply -ErrorAction Stop | Out-Null } }
+            if (-not $perm -or [string]$perm.Permission -notmatch 'GpoApply|GpoEdit') { $g2 = $gpo; RunGpo "GPO '$gn': give Authenticated Users Read + Apply again (security filtering removed it)" { Set-GPPermission -Guid $g2.Id -TargetName 'Authenticated Users' -TargetType Group -PermissionLevel GpoApply -ErrorAction Stop | Out-Null } }
             $applyGuid = 'edacfd8f-ffb3-11d1-b41d-00a0c968f939'
             $gAcl = Get-Acl -Path "AD:$gDN" -ErrorAction Stop
             $denies = @($gAcl.Access | Where-Object { $_.AccessControlType -eq 'Deny' -and ($_.ObjectType.ToString() -eq $applyGuid -or [string]$_.ActiveDirectoryRights -match 'GenericAll|GenericRead|ReadProperty') })
             if ($denies.Count) {
                 $who = ($denies | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique) -join ', '
-                Run "GPO '$gn': remove Deny entries for $who (they stop the GPO from applying)" { foreach ($d in $denies) { [void]$gAcl.RemoveAccessRuleSpecific($d) }; Set-Acl -Path "AD:$gDN" -AclObject $gAcl -ErrorAction Stop }
+                RunGpo "GPO '$gn': remove Deny entries for $who (they stop the GPO from applying)" { foreach ($d in $denies) { [void]$gAcl.RemoveAccessRuleSpecific($d) }; Set-Acl -Path "AD:$gDN" -AclObject $gAcl -ErrorAction Stop }
             }
       }
     }
@@ -1034,7 +1397,7 @@ if ($isDC) {
 if ($isDC) {
     # On a DC, a security option that a domain GPO also defines (GptTmpl.inf [Registry Values]) is put back at the
     # next refresh - e.g. Default Domain Controllers Policy sets LDAP server signing to 1. Make those GPOs agree.
-    Step 'Domain GPOs that would undo these settings'
+    Step "Domain GPOs that would undo these settings$(if ($SkipDomainGpo) { ' (-SkipDomainGpo: only listed, nothing edited)' })"
     try {
         $domObj = Get-ADDomain -ErrorAction Stop
         $sysvol = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters' -ErrorAction Stop).SysVol
@@ -1044,20 +1407,33 @@ if ($isDC) {
         $rightsNobody = 'SeTcbPrivilege', 'SeCreateTokenPrivilege', 'SeTrustedCredManAccessPrivilege', 'SeCreatePermanentPrivilege', 'SeLockMemoryPrivilege', 'SeRelabelPrivilege'
         $rightsAdmins = 'SeDebugPrivilege', 'SeEnableDelegationPrivilege'
         $rightsClean  = 'SeMachineAccountPrivilege', 'SeInteractiveLogonRight', 'SeRemoteInteractiveLogonRight', 'SeBackupPrivilege', 'SeRestorePrivilege', 'SeTakeOwnershipPrivilege', 'SeLoadDriverPrivilege', 'SeSecurityPrivilege', 'SeSystemEnvironmentPrivilege', 'SeRemoteShutdownPrivilege', 'SeShutdownPrivilege', 'SeSystemtimePrivilege', 'SeManageVolumePrivilege', 'SeSyncAgentPrivilege'
+        if ($Production -or (Test-Crit 'SQL')) { $rightsNobody = @($rightsNobody | Where-Object { $_ -ne 'SeLockMemoryPrivilege' }); $rightsClean = @($rightsClean | Where-Object { $_ -ne 'SeManageVolumePrivilege' }) }   # SQL Server
+        if (Test-Crit 'SQL') { Say-Kept 'SQL' '"Lock pages in memory" and "Perform volume maintenance tasks" in domain GPOs left as they are' }
+        if (Test-Crit 'RDP') {
+            $rightsClean = @($rightsClean | Where-Object { $_ -ne 'SeRemoteInteractiveLogonRight' })
+            Say-Kept 'RDP' '"Allow log on through Remote Desktop Services" in domain GPOs left as it is (the README may let these users connect)'
+        }
+        # Member computers need Users / Domain Users / single users in these, so they are only cleaned in Default Domain
+        # Controllers Policy and GPOs linked to the Domain Controllers OU; in any other GPO the change is only reported.
+        $dcOnly = 'SeInteractiveLogonRight', 'SeRemoteInteractiveLogonRight', 'SeShutdownPrivilege'
+        $dcGpos = @('{6AC1786C-016F-11D2-945F-00C04FB984F9}')
+        try { Import-Module GroupPolicy -ErrorAction Stop; $dcGpos += @((Get-GPInheritance -Target "OU=Domain Controllers,$($domObj.DistinguishedName)" -ErrorAction Stop).GpoLinks | ForEach-Object { "{$($_.GpoId)}" }) } catch {}
         $broadRx = '^(S-1-1-0|S-1-5-11|S-1-5-32-545|S-1-5-32-546|S-1-5-7|S-1-5-4|S-1-5-21-[\d-]+-(513|514|515))$'   # Everyone, Authenticated Users, Users, Guests, Anonymous, Interactive, Domain Users/Guests/Computers
         $userSid = @{}
         $toSid = { param($t) if ($t.StartsWith('*')) { $t.Substring(1) } else { try { ([Security.Principal.NTAccount]$t).Translate([Security.Principal.SecurityIdentifier]).Value } catch { $null } } }
-        $isUser = { param($sid)
+        $isUser = { param($sid)   # a single user, but never a scoring engine's account (Mushroom Kingdom: AD user MAGISTRATE)
             if ($sid -notmatch '^S-1-5-21-[\d-]+-(\d+)$' -or [int64]$Matches[1] -lt 1000) { return $false }
-            if (-not $userSid.ContainsKey($sid)) { $userSid[$sid] = $false; try { $null = Get-ADUser -Identity $sid -ErrorAction Stop; $userSid[$sid] = $true } catch {} }
+            if (-not $userSid.ContainsKey($sid)) { $userSid[$sid] = $false; try { $au = Get-ADUser -Identity $sid -ErrorAction Stop; $userSid[$sid] = ($au.SamAccountName -notmatch $engineUserRx) } catch {} }
             $userSid[$sid] }
+        $gpoLeft = $false
         foreach ($gdir in Get-ChildItem (Join-Path $sysvol "$($domObj.DNSRoot)\Policies") -Directory -ErrorAction Stop) {
             $tmpl = Join-Path $gdir.FullName 'MACHINE\Microsoft\Windows NT\SecEdit\GptTmpl.inf'
             $gpol = Join-Path $gdir.FullName 'Machine\Registry.pol'
             $hasTmpl = Test-Path $tmpl
             if (-not $hasTmpl -and -not (Test-Path $gpol)) { continue }
             $lines = if ($hasTmpl) { @([IO.File]::ReadAllText($tmpl) -split "`r?`n") } else { @() }
-            $inReg = $false; $inRights = $false; $fixed = @()
+            $onDc = $dcGpos -contains $gdir.Name
+            $inReg = $false; $inRights = $false; $fixed = @(); $notes = @()
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 $l = $lines[$i].Trim()
                 if ($l.StartsWith('[')) { $inReg = ($l -ieq '[Registry Values]'); $inRights = ($l -ieq '[Privilege Rights]'); continue }
@@ -1071,7 +1447,10 @@ if ($isDC) {
                         if ($newToks.Count -eq 0) { $newToks = @('*S-1-5-32-544') }   # never leave a logon right empty
                     } else { continue }
                     $newVal = $newToks -join ','
-                    if ($newVal -ne ($toks -join ',')) { $fixed += "user right $($right): '$orig' -> '$(if ($newVal) { $newVal } else { 'nobody' })'"; $lines[$i] = "$right = $newVal".TrimEnd() }
+                    if ($newVal -ne ($toks -join ',')) {
+                        if ($dcOnly -contains $right -and -not $onDc) { $notes += "user right $right = '$orig' left alone: this GPO is not linked to the Domain Controllers OU and member computers need these. Check who it should grant (gpmc.msc)."; continue }
+                        $fixed += "user right $($right): '$orig' -> '$(if ($newVal) { $newVal } else { 'nobody' })'"; $lines[$i] = "$right = $newVal".TrimEnd()
+                    }
                     continue
                 }
                 if (-not $inReg -or $l -notmatch '^([^=]+)=(\d+),(.*)$') { continue }
@@ -1080,32 +1459,43 @@ if ($isDC) {
                 if (-not $script:Desired.ContainsKey($key)) { continue }
                 $want = $script:Desired[$key]
                 $wantData = [string]$want[0]
-                if ($gData -eq $wantData) { continue }
                 $code = if ($typeCode.ContainsKey($want[1])) { $typeCode[$want[1]] } else { $gType }
+                if ($gData -eq $wantData -and $gType -eq $code) { continue }   # the type too: "1" as a string is not DWORD 1
                 $dataOut = if ($code -eq '1' -or $code -eq '2') { '"' + $wantData + '"' } else { $wantData }
-                $fixed += "$($want[2]): GPO had $gData, now $wantData"
+                $fixed += "$($want[2]): GPO had $gData$(if ($gType -ne $code) { " (type $gType)" }), now $wantData"
                 $lines[$i] = "$($Matches[1].Trim())=$code,$dataOut"
             }
             $tmplFixed = $fixed.Count
-            if (Test-Path $gpol) { $fixed += @(Repair-PolFile $gpol | ForEach-Object { "Administrative Templates: $_" }) }   # rewritten already unless -DryRun
-            if ($fixed.Count -eq 0) { continue }
+            $polFixed = 0
+            if (Test-Path $gpol) {   # -Preview: nothing is written until this GPO's files are in the backup folder
+                $polCh = @(Repair-PolFile $gpol -Preview)
+                $polFixed = $polCh.Count
+                $fixed += @($polCh | ForEach-Object { "Administrative Templates: $_" })
+            }
+            if ($fixed.Count -eq 0 -and $notes.Count -eq 0) { continue }
             $gname = try { (Get-GPO -Guid $gdir.Name.Trim('{}') -ErrorAction Stop).DisplayName } catch { $gdir.Name }
-            if ($DryRun) { foreach ($f in $fixed) { Say "  would change GPO '$gname': $f" 'Yellow' }; continue }
+            foreach ($nt in $notes) { Say "  GPO '$gname': $nt" 'Yellow' }
+            if ($fixed.Count -eq 0) { continue }
+            if ($SkipDomainGpo) { foreach ($f in $fixed) { Say "  left alone (-SkipDomainGpo): GPO '$gname': $f" 'Yellow' }; $gpoLeft = $true; continue }
+            if ($DryRun) { foreach ($f in $fixed) { Say "  would change GPO '$gname': $f" 'Yellow' }; Say "  (it would first copy this GPO's files to $backup\domain-GPOs\$($gdir.Name))" 'Yellow'; continue }
+            try { Backup-GpoFiles $gdir.FullName }
+            catch { Say "  FAILED to back up GPO '$gname' to $backup\domain-GPOs ($($_.Exception.Message)) - this GPO was left unchanged" 'Red'; continue }
             if ($tmplFixed) {
-                Copy-Item $tmpl (Join-Path $backup "GptTmpl-$($gdir.Name).inf") -Force
                 [IO.File]::WriteAllText($tmpl, (@($lines | Where-Object { $_ -ne '<<CP-DELETE>>' }) -join "`r`n"), [Text.Encoding]::Unicode)
             }
+            if ($polFixed) { [void](Repair-PolFile $gpol -BackupName "domain-GPOs\$($gdir.Name)\Machine\Registry.pol") }
             $gptIni = Join-Path $gdir.FullName 'GPT.INI'
             $gpoDN = "CN=$($gdir.Name),CN=Policies,CN=System,$($domObj.DistinguishedName)"
             $adVer = [int](Get-ADObject -Identity $gpoDN -Properties versionNumber -ErrorAction Stop).versionNumber
-            $ini = [IO.File]::ReadAllText($gptIni)
+            $ini = if (Test-Path -LiteralPath $gptIni) { [IO.File]::ReadAllText($gptIni) } else { "[General]`r`n" }
             $fileVer = if ($ini -match '(?im)^\s*Version\s*=\s*(\d+)') { [int]$Matches[1] } else { 0 }
             $newVer = [Math]::Max($fileVer, $adVer) + 1
-            $ini = [regex]::Replace($ini, '(?im)^(\s*Version\s*=\s*)\d+', "`${1}$newVer")
+            if ($ini -match '(?im)^\s*Version\s*=') { $ini = [regex]::Replace($ini, '(?im)^(\s*Version\s*=\s*)\d+', "`${1}$newVer") } else { $ini = $ini.TrimEnd() + "`r`nVersion=$newVer`r`n" }   # no Version= line: add one
             [IO.File]::WriteAllText($gptIni, $ini, [Text.Encoding]::ASCII)
             Set-ADObject -Identity $gpoDN -Replace @{ versionNumber = $newVer } -ErrorAction Stop
             foreach ($f in $fixed) { Say "  GPO '$gname': $f" 'Green' }
         }
+        if ($gpoLeft) { Say '  These GPOs can put the old values back at the next policy refresh (the gpupdate at the end, then every few minutes on a DC). Fix them in gpmc.msc if the README allows.' 'Yellow' }
     } catch { Say "  FAILED to check domain GPOs: $($_.Exception.Message) - check Default Domain Controllers Policy > Security Options by hand" 'Red' }
 }
 
@@ -1121,7 +1511,8 @@ if (Test-Path -LiteralPath $lpol) {
         $lgi = Join-Path $env:windir 'System32\GroupPolicy\gpt.ini'
         if (Test-Path -LiteralPath $lgi) {
             $t = [IO.File]::ReadAllText($lgi)
-            if ($t -match '(?im)^\s*Version\s*=\s*(\d+)') { $t = [regex]::Replace($t, '(?im)^(\s*Version\s*=\s*)\d+', "`${1}$([int64]$Matches[1] + 1)"); [IO.File]::WriteAllText($lgi, $t, [Text.Encoding]::ASCII) }
+            if ($t -match '(?im)^\s*Version\s*=\s*(\d+)') { $t = [regex]::Replace($t, '(?im)^(\s*Version\s*=\s*)\d+', "`${1}$([int64]$Matches[1] + 1)") } else { $t = $t.TrimEnd() + "`r`nVersion=1`r`n" }   # no Version= line: add one
+            [IO.File]::WriteAllText($lgi, $t, [Text.Encoding]::ASCII)
         }
     }
     if (-not $lch.Count) { Say '  nothing in the local policy contradicts Harden' 'DarkGray' }
@@ -1130,12 +1521,16 @@ if (Test-Path -LiteralPath $lpol) {
 # ------------------------------------------------------------------ done
 Step 'Finish'
 if (-not $DryRun) {
-    Run 'gpupdate /force' { gpupdate /force | Out-Null }
+    # Its output is hidden, so answer N if it asks "OK to log off / restart? (Y/N)" (user-side folder redirection or software
+    # installation in a GPO); unanswered, that invisible question would hang the script here.
+    Run 'gpupdate /force' { 'N', 'N' | gpupdate /force | Out-Null }
     if ($isDC) {
         # Check the domain password policy really took effect. If not, say why (gpresult lists filtered-out GPOs with the reason).
         secedit /export /cfg "$backup\secpol-after.inf" /areas SECURITYPOLICY /quiet | Out-Null
         $minLen = (Select-String -Path "$backup\secpol-after.inf" -Pattern '^\s*MinimumPasswordLength\s*=\s*(\d+)' -ErrorAction SilentlyContinue | Select-Object -First 1).Matches.Groups[1].Value
-        if ($minLen -and [int]$minLen -lt 14) {
+        if ($minLen -and [int]$minLen -lt 14 -and $SkipDomainGpo) {
+            Say "  The domain minimum password length is $minLen. -SkipDomainGpo: the Default Domain Policy was not edited; set it in gpmc.msc if the README allows." 'Yellow'
+        } elseif ($minLen -and [int]$minLen -lt 14) {
             Say "  WARNING: the domain still has minimum password length $minLen after gpupdate, so the Default Domain Policy is not being applied." 'Red'
             $gpr = @(gpresult /scope:computer /r 2>$null)
             $i = [array]::FindIndex([string[]]$gpr, [Predicate[string]]{ param($x) $x -match 'were not applied because they were filtered out' })
@@ -1144,6 +1539,10 @@ if (-not $DryRun) {
         }
     }
     Say "Log and backups: $backup" 'Cyan'
+}
+if ($critList.Count) {
+    Say "README critical services after Harden ($($critList -join ', ')):" 'Cyan'
+    if ((Show-CritStatus) -gt 0) { Say '  A README critical service is not running: check it NOW (the score report shows a penalty if Harden broke it; the log above says what changed).' 'Red' }
 }
 Say 'Next steps (manual, README-driven): services, users (Users.ps1), unwanted software, prohibited files, app updates, persistence found by Audit.ps1.' 'Cyan'
 Say 'Check the score report now. If points went DOWN, compare with the backup and undo the last section.' 'Cyan'
