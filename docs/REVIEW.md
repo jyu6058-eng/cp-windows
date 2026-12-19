@@ -272,6 +272,7 @@ Take a snapshot first. Do each on a member server and on a domain controller ima
 - [ ] Audit on a DC with AD CS: ESC1-ESC4, ESC6-ESC8 and the SID-based group checks.
 - [ ] Users: `-DisableInstead`, the ADSI fallback with an orphaned SID in Administrators, the service-account warning, the password file ACL, and a run as SYSTEM (ProgramData folder).
 - [ ] The score report after each step: no points lost for a critical service or an authorized user.
+- [ ] START-HERE.cmd from a 32-bit parent (e.g. `%SystemRoot%\SysWOW64\cmd.exe /c START-HERE.cmd`): the menu runs in 64-bit PowerShell (`[Environment]::Is64BitProcess`); from a mapped drive / VMware shared folder: the copy-to-C: message; from `\\server\share`: it still elevates and runs.
 
 ## 7. What was tested in this round
 
@@ -317,6 +318,12 @@ critical service or an authorized user, keep the scored defaults, fail closed wh
 - New server step: `Users.ps1 -Readme <fixture> -Apply` on codex's `qualified`, `ambiguous` and `incomplete` READMEs, with every prompt answered "n". Each must exit 2, say why and "Nothing was changed", show no y/N prompt, print no CANARY_ marker, and leave the snapshot unchanged. Why: proves Users.ps1 stops before any edit (the GitHub runner is a workgroup server, so `NEBULA\` is a domain mismatch).
 - Package job download check now scans every `.ps1`/`.psm1` in the repository (tests and images too), allows only `Invoke-WebRequest` inside `Get-WebReadme` in `windows-server\Read-Readme.ps1` (matched by path), and fails unless exactly one such call exists. More .NET download methods are banned. Why: the owner asked that the only download be in Read-Readme.ps1.
 - The server job also uploads `C:\ProgramData\CP-Backup-*`. `images\collect.py` collects `CP-Backup-*` from `C:\ProgramData` as well. Why: Harden's fallback folder when there is no Desktop (e.g. SYSTEM on practice images).
+
+**START-HERE.cmd** (same quoting as before: paths only through the `CP_PS` / `CP_HERE` / `CP_DRIVE` environment variables, `DisableDelayedExpansion`, CRLF, ASCII)
+- When `%PROCESSOR_ARCHITEW6432%` is defined (a 32-bit parent started a 32-bit cmd.exe), PowerShell and `fltmc.exe` come from `%SystemRoot%\Sysnative`, otherwise from `System32`. The elevated relaunch takes `[Environment]::SystemDirectory` inside the already 64-bit PowerShell (Sysnative does not exist in a 64-bit process). Why: in 32-bit PowerShell, System32 and HKLM\SOFTWARE writes are redirected (SysWOW64, Wow6432Node), so Harden would "succeed" on the wrong registry view.
+- Not elevated and the folder is on a drive letter whose `DriveType` is `Network` (a mapped drive, or a VMware shared folder such as `Z:`): it explains that the drive letter does not exist after the UAC prompt, tells the student to copy the folder to C: (for example the Desktop), pauses and exits 1 instead of relaunching. A `\\server\share` folder still relaunches (nothing uses cd or pushd), and an already elevated launcher is never stopped. If the drive check itself fails, it goes on as before. Why: the relaunch would fail with a confusing "file not found" in the admin session.
+- Package CI checks only what is cheap: CRLF (existing), ASCII, the Sysnative switch, powershell.exe and fltmc from `CP_SYS`, the network-drive check, `DisableDelayedExpansion`, and no cd/pushd. Running the launcher itself in CI is not possible (it is an interactive menu with a UAC prompt). Why: owner asked for cheap checks only.
+- Not tested on a real 32-bit parent or a real mapped drive / VMware shared folder yet (add to section 6).
 
 ### Tested in round 2
 

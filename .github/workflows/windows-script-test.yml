@@ -285,6 +285,16 @@ jobs:
           for ($i = 0; $i -lt $b.Length; $i++) { if ($b[$i] -eq 10) { $lf++; if ($i -gt 0 -and $b[$i - 1] -eq 13) { $crlf++ } } }
           "LF=$lf CRLF=$crlf"
           if ($lf -ne $crlf) { throw 'START-HERE.cmd must use CRLF line endings (cmd.exe misparses LF-only batch files)' }
+          # Launcher rules (static, cheap): ASCII; 64-bit PowerShell and fltmc via Sysnative from a 32-bit parent;
+          # the mapped/network drive check before elevating; no cd or pushd (a \\server\share folder must keep working).
+          $t = [Text.Encoding]::ASCII.GetString($b)
+          if (@($b | Where-Object { $_ -gt 127 }).Count) { throw 'START-HERE.cmd must be ASCII' }
+          if ($t -notmatch '(?im)^if defined PROCESSOR_ARCHITEW6432 set "CP_SYS=%SystemRoot%\\Sysnative"') { throw 'START-HERE.cmd: no Sysnative switch for a 32-bit parent' }
+          if ($t -notmatch '(?im)^set "CP_PS=%CP_SYS%\\WindowsPowerShell' -or $t -notmatch '(?im)^"%CP_SYS%\\fltmc\.exe"') { throw 'START-HERE.cmd: powershell.exe or fltmc.exe not taken from CP_SYS' }
+          if ($t -notmatch "DriveType -eq 'Network'") { throw 'START-HERE.cmd: no network-drive check before elevating' }
+          if ($t -match '(?im)^\s*(cd|chdir|pushd)\b') { throw 'START-HERE.cmd must not use cd/pushd' }
+          if ($t -notmatch '(?im)^setlocal DisableDelayedExpansion') { throw 'START-HERE.cmd: DisableDelayedExpansion missing' }
+          'START-HERE.cmd launcher rules OK'
 
       - name: No script downloads or installs anything at run time
         run: |
