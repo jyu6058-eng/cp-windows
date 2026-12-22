@@ -194,6 +194,11 @@ function Select-CriticalService($info) {
     $listed = @($svc | Where-Object { $_.how -eq 'listed' -and (& $norm $_.name) } | ForEach-Object { & $norm $_.name })
     $other = @($svc | Where-Object { -not (& $norm $_.name) } | ForEach-Object { $_.name })
     if ($listed.Count -and (Read-YesNo "The README LISTS these critical services: $($listed -join ', '). Keep them working in Harden? [Y/n]" $true)) { foreach ($s in $listed) { $keep.Add($s) } }
+    # Required AND said to be not needed in the same README: kept unless the student says no (breaking it costs points).
+    foreach ($c in @($svc | Where-Object { $_.how -eq 'conflict' -and (& $norm $_.name) })) {
+        $n = & $norm $c.name
+        if (Read-YesNo "The README both REQUIRES $n and says it is NOT needed (see the warnings above). Keep $n working in Harden? [Y/n]" $true) { $keep.Add($n) }
+    }
     foreach ($m in @($svc | Where-Object { $_.how -eq 'mentioned' -and (& $norm $_.name) })) {
         $n = & $norm $m.name
         if (Read-YesNo "The README only MENTIONS $n (see the warnings above). Is $n a critical service to keep working? [y/N]" $false) { $keep.Add($n) }

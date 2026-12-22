@@ -179,7 +179,7 @@ windows-server\Read-Readme.ps1 [-Path <file.html|.htm|.txt|.url|.lnk>] [-OutDir 
   "admins": ["..."],
   "users": ["..."],
   "qualifiedNames": { "lantern.lead": "NEBULA\\lantern.lead" },
-  "criticalServices": [ { "name": "RDP", "how": "listed | mentioned" } ],
+  "criticalServices": [ { "name": "RDP", "how": "listed | mentioned | conflict" } ],
   "warnings": ["..."]
 }
 ```
@@ -204,7 +204,7 @@ Other behaviour to match: a line with a password word anywhere is never a name o
 `DOMAIN\name` and `name@domain` become the logon name with a warning and the full name goes into `qualifiedNames`
 (`name@corp.example.com` -> `corp.example.com\name`); a name under both lists is exit 2 (round 2; it used to stay
 an admin); a negative service line ("DNS is not required") adds nothing; a warning is added when "(you)" is not
-the running account; services found only in the text are `mentioned`. `tests\readme-samples\` (with codex's
+the running account; services found only in the text are `mentioned`; a service the README both requires and negates is `conflict` (round 2, kept as critical). `tests\readme-samples\` (with codex's
 fixtures in `tests\readme-samples\codex\`) is there for cross-testing. `schema` stays 1: `qualifiedNames` is a new
 field, and a reader that does not know it can ignore it.
 
@@ -295,6 +295,7 @@ critical service or an authorized user, keep the scored defaults, fail closed wh
 - `name - password: X` keeps `name`. The separator may be any dash (hyphen, en or em dash), `|`, `,`, `;`, `:` or `=`; `name (password: X)` keeps `name` too. With only a space (`jdoe password Summer1`) the line is still dropped with a warning, as in round 1. Why: codex gap 2; without a separator the name and the password cannot be told apart safely, and the y/N prompt in Users.ps1 is the guard for that case.
 - A line with "password" ANYWHERE in it (also `pwd`, `pw`, `secret`, `passphrase`; `pass` alone is not enough, so `passmore` stays a name) is never a name (except the rule above) or a service, and is never echoed in any warning, message or file. In scenario prose the unit is the sentence, not the line: HTML makes a whole paragraph one line, and the official CCS README has "password protected" and "IIS" in the same paragraph. Why: codex gap 3, without losing the IIS mention in the real README.
 - Negative service statements add nothing: under Critical Services a part with `not`, `n't`, `no longer`, `never`, `unnecessary`, `unneeded` or `no need` is skipped with a warning ("DNS NOT added as a critical service. That alone does not mean it may be disabled"). In prose the same is done per clause (`FTP is no longer used, but the web server must stay` -> IIS only). A protecting statement (`do not disable DNS`, `must not be stopped`, `never remove`) is a normal listing. Why: codex gap 4; and "do not disable X" is the opposite of "X is not needed", so dropping it would remove protection from a critical service.
+- A service the README both requires and negates ("must keep FTP running" and "FTP is not required", found by Carbon): it stays in `criticalServices` with `how = "conflict"` and a warning that a human must decide. Required can come from the Critical Services list or from the text; negated from either too. START-HERE asks about it with the default yes, so Harden keeps protecting it unless the student says no. The user lists are not blocked (exit 0). Sample: `tests\readme-samples\k-service-conflict.txt`. Why: before this, the negation won and Harden could disable a service the README requires, which costs points; protecting a service that turns out not to be needed costs nothing.
 - Nothing is ever marked "may be disabled": there is no such field, and Harden only gets the services a human confirmed. Why: a negative sentence alone never authorizes disabling a service.
 - No "Authorized Users" header: exit 2 (was exit 0 with a warning). Why: codex gap 5; an empty users list makes Users.ps1 offer to remove every other account.
 - A name under both Authorized Administrators and Authorized Users: exit 2 (was: kept as an admin, with a warning). `h-admin-also-user.htm` now expects exit 2. Why: owner decision in the task; which list is right is a human decision, and Users.ps1 then changes nothing.

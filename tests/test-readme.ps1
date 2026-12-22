@@ -85,6 +85,8 @@ $cases = @(
     @{ Name = 'k .lnk to the official README';   File = 'a-ccs-official.html';        Exit = 0; Kind = 'lnk'; Lnk = $true; Source = (Join-Path $samples 'a-ccs-official.html') } + $a
     @{ Name = 'l .url to a \\server share';      File = '';                           Exit = 3; Unc = $true }
     @{ Name = 'm file that does not exist';      File = 'no-such-readme.html';        Exit = 3 }
+    # Carbon's case: "must keep FTP running" and "FTP is not required" in one README. FTP stays (conflict), the lists are used.
+    @{ Name = 'k FTP required and negated: conflict'; File = 'k-service-conflict.txt'; Exit = 0; Kind = 'txt'; You = 'lantern.lead'; Admins = @('lantern.lead'); Users = @('orbit.viewer'); Listed = @('DNS'); Mentioned = @(); Conflict = @('FTP'); Warn = 'a human must decide' }
     # codex's shared fixtures (jyu6058-eng/windows-server-2022 tests/readme/fixtures at 4bdccbb), copied unchanged.
     @{ Name = 'codex ccs: Password: + value line, name - password: X'; File = $cxCcs; Exit = 0; Kind = 'html' } + $cx
     @{ Name = 'codex Local scenario.url (file:/// to the ccs README)'; File = 'codex\shortcuts\Local scenario.url.in'; Exit = 0; Kind = 'url-file'; Template = 'Local scenario.url'; Source = (Join-Path $samples $cxCcs) } + $cx
@@ -168,6 +170,9 @@ foreach ($c in $cases) {
                 $mentioned = @($j.criticalServices | Where-Object { $_.how -eq 'mentioned' } | ForEach-Object { $_.name })
                 Check $case "critical services listed = $(if ($c.Listed.Count) { $c.Listed -join ', ' } else { '(none)' })" (Same $listed $c.Listed) "got $($listed -join ', ')"
                 Check $case "critical services mentioned = $(if ($c.Mentioned.Count) { $c.Mentioned -join ', ' } else { '(none)' })" (Same $mentioned $c.Mentioned) "got $($mentioned -join ', ')"
+                $conflict = @($j.criticalServices | Where-Object { $_.how -eq 'conflict' } | ForEach-Object { $_.name })
+                $wantConf = @($c.Conflict | Where-Object { $_ })
+                Check $case "critical services conflict = $(if ($wantConf.Count) { $wantConf -join ', ' } else { '(none)' })" (Same $conflict $wantConf) "got $($conflict -join ', ')"
                 if ($c.Warn) { Check $case "warning mentions '$($c.Warn)'" (@($j.warnings | Where-Object { $_ -like "*$($c.Warn)*" }).Count -gt 0) }
                 # qualifiedNames: bare name -> DOMAIN\name, only for names the README wrote with a domain
                 $gotQ = @(); if ($j.PSObject.Properties['qualifiedNames'] -and $j.qualifiedNames) { $gotQ = @($j.qualifiedNames.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) }
@@ -250,7 +255,9 @@ $u = & {
     $r.SvcPw  = ConvertFrom-ReadmeText "Critical Services:`nSQL Server password: CANARY_SQL1`nDNS`nAuthorized Administrators:`nboss (you)`nAuthorized Users:`nann"
     $r.SvcPwInline = ConvertFrom-ReadmeText "Critical Services: RDP (password CANARY_RDP1)`nAuthorized Administrators:`nboss (you)`nAuthorized Users:`nann"
     $r.SvcNeg = ConvertFrom-ReadmeText "Critical Services:`nDo not disable the DNS server`nFTP is no longer used`nIIS`nSMB is not needed`nPrint spooler must not be stopped`nAuthorized Administrators:`nboss (you)`nAuthorized Users:`nann"
-    $r.MentionNeg = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`nAuthorized Users:`nann`n`nFTP is no longer used, but the web server must stay. DNS is not required on this host. Do not install SNMP."
+    $r.ConfList = ConvertFrom-ReadmeText "Critical Services:`nFTP`nFTP is not required`nIIS`nAuthorized Administrators:`nboss (you)`nAuthorized Users:`nann"
+    $r.ConfMention = ConvertFrom-ReadmeText "Critical Services:`nSMB is not needed`nAuthorized Administrators:`nboss (you)`nAuthorized Users:`nann`n`nStaff must keep using the file shares."
+    $r.MentionNeg =ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`nAuthorized Users:`nann`n`nFTP is no longer used, but the web server must stay. DNS is not required on this host. Do not install SNMP."
     $r.PwSvcProse = ConvertFrom-ReadmeText "Authorized Administrators:`nboss (you)`nAuthorized Users:`nann`n`nThe SQL password is CANARY_PROSE1."
     # Domain names: kept as qualifiedNames; two spellings of one logon name stop (exit 2).
     $r.Qual    = ConvertFrom-ReadmeText "Authorized Administrators:`nNEBULA\boss (you)`nkim@nebula.example`nAuthorized Users:`nann"
@@ -348,6 +355,8 @@ Check 'password' 'a password line under Critical Services is never a service (SQ
 Check 'password' '"Critical Services: RDP (password X)" on one line: nothing added' (@($u.SvcPwInline.Services).Count -eq 0) "got $(@($u.SvcPwInline.Services | ForEach-Object { $_.name }) -join ', ')"
 Check 'password' 'a password line in the scenario text is never a mentioned service' (@($u.PwSvcProse.Services).Count -eq 0)
 Check 'services' 'negative lines add nothing (FTP no longer used, SMB not needed); protecting lines do (do not disable DNS, spooler must not be stopped)' ((Same (Svc $u.SvcNeg 'listed') @('DNS', 'IIS', 'Print')) -and @($u.SvcNeg.Warnings | Where-Object { $_ -like '*NOT added as a critical service*' }).Count -eq 2) "got $((Svc $u.SvcNeg 'listed') -join ', ')"
+Check 'services' 'listed AND negated under Critical Services: conflict, still a critical service, lists not blocked' ((Same (Svc $u.ConfList 'conflict') @('FTP')) -and (Same (Svc $u.ConfList 'listed') @('IIS')) -and @($u.ConfList.Blockers).Count -eq 0 -and (Same $u.ConfList.Users @('ann')) -and @($u.ConfList.Warnings | Where-Object { $_ -like '*FTP*human must decide*' }).Count -eq 1) "got $(@($u.ConfList.Services | ForEach-Object { "$($_.name)/$($_.how)" }) -join ', ')"
+Check 'services' 'negated under Critical Services, required in the text (file shares): conflict' ((Same (Svc $u.ConfMention 'conflict') @('SMB')) -and @($u.ConfMention.Services).Count -eq 1) "got $(@($u.ConfMention.Services | ForEach-Object { "$($_.name)/$($_.how)" }) -join ', ')"
 Check 'services' 'negative wording in the text: only the positive clause is mentioned (IIS, not FTP/DNS/SNMP)' ((Same (Svc $u.MentionNeg 'mentioned') @('IIS')) -and @($u.MentionNeg.Services).Count -eq 1) "got $(@($u.MentionNeg.Services | ForEach-Object { "$($_.name)/$($_.how)" }) -join ', ')"
 Check 'domain' 'DOMAIN\name and name@domain: bare names in the lists, qualified ones in Qualified' ((Same $u.Qual.Admins @('boss', 'kim')) -and $u.Qual.Qualified['boss'] -ceq 'NEBULA\boss' -and $u.Qual.Qualified['kim'] -ceq 'nebula.example\kim' -and $u.Qual.You -ceq 'boss' -and @($u.Qual.Blockers).Count -eq 0)
 Check 'domain' 'NEBULA\bob and OTHER\bob: stop (same logon name)' (@($u.Collide.Blockers | Where-Object { $_ -like '*same logon name*' }).Count -eq 1)

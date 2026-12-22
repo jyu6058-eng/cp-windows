@@ -114,7 +114,8 @@ Compare every name, in both directions. Known cases it still gets wrong:
 - A web README built by JavaScript, or one that forwards with a meta refresh, fails with "no Authorized
   Administrators header". Save it with Ctrl+S and type the path.
 
-Next R asks about the critical services. Services the README **lists** default to yes; services it only
+Next R asks about the critical services. A service the README both requires and says is not needed is a
+**conflict**: it defaults to yes (keep it working) and a warning asks you to decide. Services the README **lists** default to yes; services it only
 **mentions** default to no. Only names Harden knows are passed to it; for anything else R tells you to protect it
 by hand (do not stop, disable or remove it).
 

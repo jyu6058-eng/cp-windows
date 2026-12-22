@@ -44,13 +44,15 @@
       "mentioned": a human must confirm those. Names Harden knows: RDP SMB IIS FTP DNS DHCP AD Print SSH
       SQL WinRM SNMP SMTP (mail). Anything else listed is kept as the README wrote it. A line that says a service
       is NOT needed ("DNS is not required", "no longer used") adds nothing (a warning says so); that is never a
-      reason to disable it. A line that protects it ("do not disable DNS") is a normal listing.
+      reason to disable it. A line that protects it ("do not disable DNS") is a normal listing. A service the
+      README both requires and negates ("must keep FTP running" + "FTP is not required") stays a critical
+      service with how "conflict" and a warning: Harden keeps protecting it, a human decides.
 
   Results, in -OutDir (default: your Desktop; if there is none, this script's folder; never C:\Users\Public):
     readme-parsed-users.txt  the lists in Users.ps1's -ListFile format ("(you)" kept, never a password)
     readme-parsed.json       UTF-8: { "schema": 1, "source", "sourceKind": "html|txt|url-file|url-web|lnk",
                              "you", "admins", "users", "qualifiedNames": { "name": "DOMAIN\\name" },
-                             "criticalServices": [ { "name", "how": "listed|mentioned" } ],
+                             "criticalServices": [ { "name", "how": "listed|mentioned|conflict" } ],
                              "warnings" }
   Old copies of both are deleted first and new ones are written only when the README was read, so a
   failed run never leaves an old list behind.
@@ -569,6 +571,7 @@ function ConvertFrom-ReadmeText([string]$Text) {
 
     # ---- 2. critical services listed under a "Critical Services" heading or after "Critical Services:"
     $svc = New-Object System.Collections.Generic.List[object]
+    $negSvc = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)   # services the README also says are NOT needed
     $saidNone = $false
     for ($i = 0; $i -lt $n; $i++) {
         $t = $txt[$i]; $inline = $null
@@ -599,6 +602,7 @@ function ConvertFrom-ReadmeText([string]$Text) {
                     # "DNS is not required": not a critical service. That alone is no permission to disable it.
                     $what = $(if ($tok.Count) { $tok -join ', ' } else { 'it' })
                     $warn.Add("Critical services: the README says `"$(Get-SafeLine $p)`" - $what NOT added as a critical service. That alone does not mean it may be disabled: check the README before turning anything off.")
+                    foreach ($k in $tok) { [void]$negSvc.Add($k) }
                     continue
                 }
                 if ($tok.Count) { foreach ($k in $tok) { Add-ReadmeService $svc $k 'listed' } }
@@ -617,13 +621,23 @@ function ConvertFrom-ReadmeText([string]$Text) {
         $lineText = $sents -join ' '
         foreach ($k in $ServiceRules.Keys) {
             if ($lineText -notmatch $ServiceRules[$k]) { continue }
-            if (@($svc | Where-Object { $_.name -ieq $k }).Count) { continue }
             # Only clauses that do not say the service is unneeded ("FTP is no longer used, but IIS must stay": IIS only).
             $clauses = @($sents | ForEach-Object { $_ -split ',\s*(?=but\b|while\b|whereas\b|however\b)|\s+(?=but\b|whereas\b|however\b)' } | Where-Object { $_ -match $ServiceRules[$k] })
             $pos = @($clauses | Where-Object { -not (Test-NegativeService $_) })
+            if ($pos.Count -lt $clauses.Count) { [void]$negSvc.Add($k) }   # a negative clause: remembered for the conflict check below
+            if (@($svc | Where-Object { $_.name -ieq $k }).Count) { continue }
             if (-not $pos.Count) { continue }
             Add-ReadmeService $svc $k 'mentioned'
             $warn.Add("Critical service $k is only MENTIONED in the README text, not listed: `"$(Get-SafeLine $pos[0])`". A human must confirm it.")
+        }
+    }
+    # ---- 4. required AND negated ("must keep FTP running" + "FTP is not required"): how = conflict. It stays a critical
+    # service (Harden keeps protecting it: breaking a required service costs points), and a human decides. The user lists
+    # are not affected.
+    foreach ($s in $svc) {
+        if ($negSvc.Contains([string]$s.name)) {
+            $was = $s.how; $s.how = 'conflict'
+            $warn.Add("Critical service $($s.name): the README both requires it ($was) and says it is NOT needed. Kept as a critical service (how = conflict) so Harden still protects it: a human must decide, read the README.")
         }
     }
     if ($saidNone) { $warn.Add('The README says there are no critical services ("none").') }
@@ -831,6 +845,8 @@ Write-Host "  Users ($($pick.P.Users.Count))   : $($pick.P.Users -join ', ')"
 if ($pick.P.Qualified.Count) { Write-Host "  Domain names: $(@($pick.P.Qualified.Keys | ForEach-Object { $pick.P.Qualified[$_] }) -join ', ')   (Users.ps1 stops if that domain is not this computer's)" }
 Write-Host "  Critical services listed    : $(if ($listed.Count) { $listed -join ', ' } else { '(none)' })"
 Write-Host "  Critical services mentioned : $(if ($mentioned.Count) { ($mentioned -join ', ') + '   (only in the text: a human must confirm)' } else { '(none)' })"
+$conflict = @($pick.P.Services | Where-Object { $_.how -eq 'conflict' } | ForEach-Object { $_.name })
+if ($conflict.Count) { Write-Host "  Critical services CONFLICT  : $($conflict -join ', ')   (required AND said to be not needed: kept, a human must decide)" -ForegroundColor Yellow }
 if ($warnings.Count) {
     Write-Host '  Warnings:' -ForegroundColor Yellow
     foreach ($w in $warnings) { Write-Host "    - $w" -ForegroundColor Yellow }
