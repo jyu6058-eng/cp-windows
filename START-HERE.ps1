@@ -297,10 +297,13 @@ function Get-HardenArgs([bool]$Apply) {
 }
 
 function Show-Help {
-    Write-Title 'How to use this in a round'
+    Write-Title 'How to use this on a practice image'
+    Write-Host '  PRACTICE ONLY, never in a competition round: these scripts were made with AI' -ForegroundColor Yellow
+    Write-Host '  assistance, and the CyberPatriot 19 Rules Book (3010.4.D) does not allow that.' -ForegroundColor Yellow
+    Write-Host ''
     @(
         '  1. Read the README. Answer the Forensics Questions FIRST (changes can destroy the evidence).',
-        '     When practicing, take a VM snapshot first.',
+        '     Take a VM snapshot first.',
         '  2. Read README (R, Windows Server): reads the user lists and critical services for you.',
         '     Check what it read against the README. If it cannot read it (web page, odd layout),',
         '     save the page as .html and type its path, or paste the lists by hand in step 4.',
@@ -334,6 +337,7 @@ while ($true) {
         else { Write-Host '  README   : not read yet (R)' -ForegroundColor Yellow }
     }
     Write-Host ''
+    Write-Host '  Practice images only, never in a competition round (H explains why).' -ForegroundColor Yellow
     Write-Host '  Answer the Forensics Questions before running anything that changes the system.' -ForegroundColor Yellow
     Write-Host ''
     if ($hasReader) { Write-Host '   R  Read README      read the user lists and critical services (read-only)' }

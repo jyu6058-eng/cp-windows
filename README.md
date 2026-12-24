@@ -2,9 +2,12 @@
 
 [![Windows script test](https://github.com/jyu6058-eng/cp-windows/actions/workflows/windows-script-test.yml/badge.svg)](https://github.com/jyu6058-eng/cp-windows/actions/workflows/windows-script-test.yml)
 
-The team's scripts for **Windows Server 2022** CyberPatriot images: member or standalone servers and domain
+Scripts for **Windows Server 2022** CyberPatriot **practice images**: member or standalone servers and domain
 controllers. Server 2022 is the only system we tune and test now, so everything below is about the
 `windows-server\` folder unless it says otherwise.
+
+> **Practice only, never in a competition round.** These scripts were made with AI assistance. The CyberPatriot 19 Rules Book
+> does not allow such scripts in any round (3010.4.D).
 
 | Script (`windows-server\`) | What it does |
 |---|---|
@@ -48,10 +51,10 @@ If you skip R, or R could not read the README, Users opens Notepad with a `READM
 Desktop. Paste the README's **Authorized Administrators** and **Authorized Users** lists into it, save, and
 close Notepad.
 
-## Order of a round
+## Order on a practice image
 
 1. Read the README. **Answer the Forensics Questions first.** Changes can destroy the evidence they ask about.
-2. When practicing, take a VM snapshot.
+2. Take a VM snapshot.
 3. **R** (read the README). Compare every name it shows with the README, then confirm the critical services.
 4. **Audit** (read-only). If it shows a plain-text password that a Forensics Question needs, write it down
    before you press Enter: the menu clears the screen, and the saved report hides passwords.
@@ -91,7 +94,7 @@ cannot be used, R asks you to type the file's path.
 are deleted first, and new ones are written only when the README was read, so a failed run never leaves an old
 list behind.
 
-**Online only with a yes.** On real competition images the Desktop README is often a `.url` shortcut to a web
+**Online only with a yes.** The Desktop README of an image is often a `.url` shortcut to a web
 page. R shows the address and asks `Allow reading it from the internet? [y/N]`. The default is no. With yes it
 reads only that page: HTTPS only, no user name or password, no redirects, at most 20 seconds and 2 MB. Nothing on
 the page is run and the page is not saved. With no (or when offline): open the README in a browser, press
@@ -166,10 +169,10 @@ The menu asks for optional on/off switches and only accepts ones the script real
 | Users | `-Readme <file or auto>` | read the README itself (with Read-Readme.ps1) instead of `-ListFile`; you cannot use both. `auto` searches like menu R. If the README cannot be read safely it stops and changes nothing. |
 | Users | `-AllowOnline` | only together with `-Readme`: allow reading a web README (`.url` to an `https://` page) from the internet |
 | Users | `-ResetPasswords` | give every authorized user except you a new random password. The list is saved in a `CP-new-passwords-*.txt` file on your Desktop that only Administrators, SYSTEM and you can open: **delete that file when you are done**. Accounts that run a service are skipped (change those by hand, in services.msc too). |
-| Users | `-DisableInstead` | disable unauthorized accounts instead of deleting them (can be undone). CyberPatriot scores *removing* them, so delete stays the default in a round; use this on real machines. |
+| Users | `-DisableInstead` | disable unauthorized accounts instead of deleting them (can be undone). CyberPatriot scores *removing* them, so delete stays the default on practice images; use this on real machines. |
 | Harden | `-CriticalService RDP,SMB` | the README's critical services: RDP, SMB, IIS, FTP, DNS, DHCP, AD, Print, SSH, SQL, WinRM, SNMP, SMTP (names like "Remote Desktop" or "file sharing" work too). Their services are never stopped or disabled, and the few settings that would break them are skipped, each with a `kept for README critical service` line. Scored settings such as RDP NLA, SMB signing and DNS hardening still apply. An unknown name stops Harden before it changes anything. Menu R fills this in. |
 | Harden | `-SkipDomainGpo` | domain controller only: do not edit the domain GPOs (their files in SYSVOL, and the default GPOs' status, links, WMI filter and permissions). Harden lists what it would have changed instead. Those fixes are scored, so use it only when the README says not to change Group Policy. START-HERE asks before Harden apply on a domain controller. |
-| Harden | `-Production` | for a REAL server, **never in a round** (some of these settings are scored). Leaves FilterAdministratorToken and LocalAccountTokenFilterPolicy alone, lets SMB clients that cannot encrypt still connect, leaves "Lock pages in memory" and "Perform volume maintenance tasks" alone, turns off Filtering Platform auditing, logs only blocked firewall connections, skips clearing the page file at shutdown, and sets updates to download and notify. |
+| Harden | `-Production` | for a REAL server, not for a practice image (some of these settings are scored). Leaves FilterAdministratorToken and LocalAccountTokenFilterPolicy alone, lets SMB clients that cannot encrypt still connect, leaves "Lock pages in memory" and "Perform volume maintenance tasks" alone, turns off Filtering Platform auditing, logs only blocked firewall connections, skips clearing the page file at shutdown, and sets updates to download and notify. |
 | Harden | `-SkipFeatures` | do not remove SMB1 / PowerShell 2.0 / Telnet / TFTP |
 | Harden | `-SkipUserFlags` | do not touch per-user flags (password expiry, delegation, ...) |
 | Harden | `-ExploitProtection` | also turn on system DEP, CFG, SEHOP and ASLR. Test first: very old README apps can crash. |
@@ -186,7 +189,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows-server\Users.p
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows-server\Harden.ps1 -DryRun
 ```
 
-`-NoProfile` matters on competition images: it stops a planted PowerShell profile from running inside the
+`-NoProfile` matters on practice images: it stops a planted PowerShell profile from running inside the
 script's window. For the README commands see [Reading the README automatically](#reading-the-readme-automatically-menu-r).
 
 ## Reports, backups and undo
@@ -201,7 +204,7 @@ script's window. For the README commands see [Reading the README automatically](
   `domain-GPOs\<GPO id>` inside that folder before it first changes that GPO. Use it to put a setting back by hand.
 - With no Desktop folder (for example when run as SYSTEM) the Users and Harden files go to a protected folder in
   `C:\ProgramData` and the Audit report to the script folder (or TEMP), never to the Public Desktop.
-- When practicing, a VM snapshot is the fastest undo.
+- A VM snapshot is the fastest undo.
 
 ## Windows 10/11 (kept, not the focus)
 
@@ -227,4 +230,4 @@ disables services.
 ## Safety
 
 These scripts change security settings. Practice on a VM snapshot first, and only run them on computers you own
-or are allowed to administer, such as competition images.
+or are allowed to administer, such as your own practice VMs. Never run them on an image of a competition round.
