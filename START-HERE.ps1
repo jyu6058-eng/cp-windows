@@ -116,10 +116,13 @@ function Get-UsersListFile {
 }
 
 function Show-Help {
-    Write-Title 'How to use this in a round'
+    Write-Title 'How to use this on a practice image'
+    Write-Host '  PRACTICE ONLY, never in a competition round: these scripts were made with AI' -ForegroundColor Yellow
+    Write-Host '  assistance, and the CyberPatriot 19 Rules Book (3010.4.D) does not allow that.' -ForegroundColor Yellow
+    Write-Host ''
     @(
         '  1. Read the README. Answer the Forensics Questions FIRST (changes can destroy the evidence).',
-        '     When practicing, take a VM snapshot first.',
+        '     Take a VM snapshot first.',
         '  2. Audit (1): read-only. It lists problems as [!] and saves a report on the Desktop.',
         '  3. Users (2, then 3): paste the README user lists. The dry run only reports;',
         '     apply asks y/N before every change (delete, demote, promote, create, enable).',
@@ -145,6 +148,7 @@ while ($true) {
     Write-Host ("  Scripts  : {0}" -f $Scripts)
     if ($productType -ne 1 -and [int]$os.BuildNumber -lt 20348) { Write-Host '  Note     : the server scripts are tuned for Server 2022; on this older server try the dry runs first.' -ForegroundColor Yellow }
     Write-Host ''
+    Write-Host '  Practice images only, never in a competition round (H explains why).' -ForegroundColor Yellow
     Write-Host '  Answer the Forensics Questions before running anything that changes the system.' -ForegroundColor Yellow
     Write-Host ''
     Write-Host '   1  Audit            read-only report of problems'

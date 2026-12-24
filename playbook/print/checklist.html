@@ -59,15 +59,15 @@
   <ul>
     <li>Read the <b>whole README</b>. Write down authorized admins, users, <b>critical services</b>, required software, "do not" rules</li>
     <li>Answer <b>every Forensics Question first</b> (~5 pts each). Cleanup can destroy the answer</li>
-    <li>Open the score report. Note the counts per category from the round's sheet</li>
+    <li>Open the score report. Note the counts per category from the category sheet</li>
     <li>Start <b>Windows Update</b> and README app updates now (slow)</li>
   </ul>
 </section>
 
 <section>
-  <h2>2 · Run the scripts <span class="pts">admin PowerShell</span></h2>
+  <h2>2 · Run the scripts <span class="pts">PRACTICE ONLY, never in a round</span></h2>
   <ul>
-    <li><code>Set-ExecutionPolicy -Scope Process Bypass -Force</code></li>
+    <li>As admin: <code>Set-ExecutionPolicy -Scope Process Bypass -Force</code></li>
     <li><code>.\Audit.ps1</code> (read-only; <code>-Quick</code> to re-check). Its report is your to-do list</li>
     <li>Paste the README's user lists (headers and all) into <code>users.txt</code>, run <code>.\Users.ps1 -ListFile users.txt</code>, read it, then add <code>-Apply</code></li>
     <li><code>.\Harden.ps1 -DryRun</code>, then <code>.\Harden.ps1</code>. Check score</li>
@@ -210,7 +210,7 @@
 
 <footer>
   <span>Point counts: CP-XIV State Round Platinum (Windows 10 / Server 2019). Values follow CIS and Microsoft baselines, adjusted for past penalties.</span>
-  <span>Scripts: Audit.ps1 · Users.ps1 · Harden.ps1</span>
+  <span>Scripts: practice only (rule 3010.4.D)</span>
 </footer>
 </body>
 </html>
