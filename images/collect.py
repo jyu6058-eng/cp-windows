@@ -40,8 +40,9 @@ if cand:
         if p and os.path.isfile(p):
             shutil.copy2(p, os.path.join(dst, f'{i:02d}_{os.path.basename(p)}'))
 
-# Harden backup folder (secedit export, auditpol, reg exports, harden-log.txt)
-for d in ('Windows/System32/config/systemprofile/Desktop', 'Users/Public/Desktop', 'Windows/System32'):
+# Harden backup folder (secedit export, auditpol, reg exports, harden-log.txt). Harden writes it to the Desktop, or
+# to C:\ProgramData when there is no Desktop (e.g. running as SYSTEM); Users/Public/Desktop is only for older versions.
+for d in ('Windows/System32/config/systemprofile/Desktop', 'ProgramData', 'Users/Public/Desktop', 'Windows/System32'):
     sp = ci(d)
     if sp:
         for n in os.listdir(sp):

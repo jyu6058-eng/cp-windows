@@ -13,12 +13,30 @@
   [?]  = needs a human decision (check against the README)
   Plain lines are information.
 
+  A plain-text Winlogon DefaultPassword is shown on screen AND saved in the report: it
+  can be a Forensics answer, and Harden.ps1 removes it. -HidePasswords (for a real
+  machine) keeps it on screen only; the report says <hidden>. The report file can be
+  read only by Administrators (elevated), SYSTEM and the account that ran the audit.
+  With no Desktop folder (e.g. running as SYSTEM) the report goes into this script's
+  folder (or TEMP), never the Public desktop (every user can read that one).
+
+  Hostile images: for its own process it puts System32, Windows, Wbem and
+  WindowsPowerShell\v1.0 first in PATH, so a fake secedit/auditpol/net/sc planted in an
+  earlier PATH folder never runs. The machine PATH is only read and reported.
+  Built-in groups are matched by SID for local admin groups, AD privileged groups and
+  DCSync rights, so a non-English image is still checked. Share access, AD object/GPO
+  permission allowlists still use English names: on a non-English image, read those
+  sections yourself. On a Windows Server or domain controller use windows-server\Audit.ps1.
+
 .USAGE
-  Right-click PowerShell > Run as administrator, then:
-    Set-ExecutionPolicy -Scope Process Bypass -Force
-    .\Audit.ps1            # normal run (about 1-3 minutes)
-    .\Audit.ps1 -Deep      # also checks signatures of System32 executables (slow)
-    .\Audit.ps1 -Quick     # skip the slow disk-wide file searches (good for re-checks)
+  Easiest: right-click START-HERE.cmd > Run as administrator, then pick Audit.
+  By hand, from an elevated PowerShell or Command Prompt in this folder:
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1          # normal run (about 1-3 minutes)
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1 -Deep    # also checks signatures of System32 executables (slow)
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1 -Quick   # skip the slow disk-wide file searches (good for re-checks)
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1 -HidePasswords   # real machine: plain-text passwords on screen only, not in the saved report
+  -NoProfile keeps a planted profile.ps1 from running inside the audit. If BROKEN TOOLS
+  reports a PATH hijack, type the full path: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
 
   Answer the Forensics Questions BEFORE running anything that changes the system.
   This script is read-only, so it is safe to run first.
@@ -26,16 +44,24 @@
 [CmdletBinding()]
 param(
     [switch]$Deep,
-    [switch]$Quick
+    [switch]$Quick,
+    [switch]$HidePasswords
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
+# Hostile images plant fake Windows commands (secedit.exe, net.exe...) in a PATH folder that comes before System32.
+# For this process only, put the real Windows folders first and make sure .EXE resolves. The machine PATH is only read below.
+$sysDir = [Environment]::SystemDirectory   # from Windows itself, not from an environment variable
+$pathFirst = @($sysDir, [IO.Path]::GetDirectoryName($sysDir), "$sysDir\Wbem", "$sysDir\WindowsPowerShell\v1.0")
+$env:Path = (@($pathFirst) + @(([string]$env:Path) -split ';' | Where-Object { $_ -and $pathFirst -notcontains $_.TrimEnd('\') })) -join ';'
+if ((([string]$env:PATHEXT) -split ';') -notcontains '.EXE') { $env:PATHEXT = '.COM;.EXE;.BAT;.CMD;' + $env:PATHEXT }
 $script:Report = New-Object System.Collections.Generic.List[string]
 $script:FlagCount = 0
+$maskTxt = '<hidden: shown on screen only>'   # -HidePasswords: replaces plain-text passwords in the saved report
 
-function Out-Line([string]$text, [string]$color = 'Gray') {
+function Out-Line([string]$text, [string]$color = 'Gray', [string]$reportText = '') {
     Write-Host $text -ForegroundColor $color
-    $script:Report.Add($text)
+    if ($reportText -and $HidePasswords) { $script:Report.Add($reportText) } else { $script:Report.Add($text) }   # reportText: the same line with its password masked
 }
 function Section([string]$title) {
     Out-Line ''
@@ -43,7 +69,7 @@ function Section([string]$title) {
     Out-Line "  $title" 'Cyan'
     Out-Line ('=' * 78) 'DarkCyan'
 }
-function Flag([string]$text)  { $script:FlagCount++; Out-Line "[!] $text" 'Red' }
+function Flag([string]$text, [string]$reportText = '') { $script:FlagCount++; Out-Line "[!] $text" 'Red' $(if ($reportText) { "[!] $reportText" }) }   # reportText: same line with the secret masked
 function Check([string]$text) { Out-Line "[?] $text" 'Yellow' }
 function Info([string]$text)  { Out-Line "    $text" 'Gray' }
 function Good([string]$text)  { Out-Line "[ok] $text" 'Green' }
@@ -76,7 +102,7 @@ $isDC        = ($productType -eq 2)
 $me          = [Security.Principal.WindowsIdentity]::GetCurrent()
 $stamp       = Get-Date -Format 'yyyyMMdd-HHmmss'
 $desktop     = [Environment]::GetFolderPath('Desktop')
-if (-not $desktop -or -not (Test-Path $desktop)) { $desktop = Join-Path $env:PUBLIC 'Desktop' }   # e.g. running as SYSTEM
+if (-not $desktop -or -not (Test-Path $desktop)) { $desktop = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP } }   # e.g. running as SYSTEM; never the Public desktop (every user can read it)
 $reportPath  = Join-Path $desktop "CP-Audit-$stamp.txt"
 
 Section 'SYSTEM'
@@ -206,12 +232,19 @@ if (-not $isDC) {
         }
         if ($members) {
             $line = "{0,-35} {1}" -f $g.Name, ($members -join ', ')
-            if ($g.Name -in 'Administrators','Remote Desktop Users','Backup Operators','Remote Management Users','Hyper-V Administrators','Network Configuration Operators','Event Log Readers','Power Users') { Check $line } else { Info $line }
+            # By SID (any language): Administrators, Remote Desktop Users, Backup Operators, Remote Management Users, Hyper-V Administrators, Network Configuration Operators, Event Log Readers, Power Users
+            if ($g.SID.Value -in 'S-1-5-32-544','S-1-5-32-555','S-1-5-32-551','S-1-5-32-580','S-1-5-32-578','S-1-5-32-556','S-1-5-32-573','S-1-5-32-547') { Check $line } else { Info $line }
         }
     }
 }
 else {
     Import-Module ActiveDirectory
+    # Built-in AD groups by SID, so a DC installed in another language is still checked (DnsAdmins has no fixed SID: by name).
+    $dSid = (Get-ADDomain).DomainSID.Value
+    $wkSid = @{ 'Administrators' = 'S-1-5-32-544'; 'Account Operators' = 'S-1-5-32-548'; 'Server Operators' = 'S-1-5-32-549'; 'Print Operators' = 'S-1-5-32-550'; 'Backup Operators' = 'S-1-5-32-551'
+                'Pre-Windows 2000 Compatible Access' = 'S-1-5-32-554'; 'Remote Desktop Users' = 'S-1-5-32-555'; 'Remote Management Users' = 'S-1-5-32-580'
+                'Domain Admins' = "$dSid-512"; 'Schema Admins' = "$dSid-518"; 'Enterprise Admins' = "$dSid-519"; 'Group Policy Creator Owners' = "$dSid-520" }
+    function Get-PrivId([string]$n) { if ($dSid -and $wkSid.ContainsKey($n)) { return $wkSid[$n] }; return $n }
     $adUsers = Get-ADUser -Filter * -Properties Enabled, PasswordNeverExpires, PasswordNotRequired, DoesNotRequirePreAuth, AllowReversiblePasswordEncryption, TrustedForDelegation, ServicePrincipalName, Description, LastLogonDate
     Out-Table ($adUsers | Select-Object SamAccountName, Enabled, PasswordNeverExpires, PasswordNotRequired, DoesNotRequirePreAuth, AllowReversiblePasswordEncryption, @{n='SPN';e={($_.ServicePrincipalName -join ';')}}, Description)
     foreach ($u in $adUsers) {
@@ -229,7 +262,7 @@ else {
     Info 'Privileged AD groups (direct members, read from the member attribute so nothing is skipped):'
     $priv = 'Administrators','Domain Admins','Enterprise Admins','Schema Admins','Account Operators','Backup Operators','Server Operators','Print Operators','DnsAdmins','Group Policy Creator Owners','Remote Desktop Users','Pre-Windows 2000 Compatible Access','Remote Management Users'
     foreach ($g in $priv) {
-        $grp = Get-ADGroup -Identity $g -Properties member -ErrorAction SilentlyContinue
+        $grp = Get-ADGroup -Identity (Get-PrivId $g) -Properties member -ErrorAction SilentlyContinue
         if (-not $grp) { continue }
         $names = $grp.member | ForEach-Object { ($_ -split ',')[0] -replace '^CN=' }
         if ($names) { Check ("{0,-35} {1}" -f $g, ($names -join ', ')) }
@@ -246,7 +279,9 @@ else {
     foreach ($ace in $acl.Access) {
         if ($replGuids -contains $ace.ObjectType.ToString() -and $ace.AccessControlType -eq 'Allow') {
             $who = $ace.IdentityReference.Value
-            if ($who -match 'Domain Controllers|Enterprise Domain Controllers|Enterprise Read-only Domain Controllers|BUILTIN\\Administrators|Read-only Domain Controllers') { Info "    $who" }
+            $whoSid = $who; try { $whoSid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch {}
+            # By SID, so a look-alike name ('Domain Controllers Backup') cannot hide here: Enterprise RODCs (498), Domain Controllers (516), RODCs (521), Enterprise DCs, Administrators
+            if ($whoSid -match '^S-1-5-21-[\d-]+-(498|516|521)$|^S-1-5-9$|^S-1-5-32-544$') { Info "    $who" }
             else { Flag "$who has replication (DCSync) rights on the domain" }
         }
     }
@@ -270,7 +305,7 @@ else {
     Info 'Dangerous permissions on privileged AD objects (dsa.msc > View > Advanced Features > Security tab):'
     $domain = Get-ADDomain
     $targets = @($domain.DistinguishedName, "CN=AdminSDHolder,CN=System,$($domain.DistinguishedName)") +
-               @('Domain Admins','Enterprise Admins','Schema Admins','Administrators' | ForEach-Object { (Get-ADGroup $_ -ErrorAction SilentlyContinue).DistinguishedName })
+               @('Domain Admins','Enterprise Admins','Schema Admins','Administrators' | ForEach-Object { (Get-ADGroup (Get-PrivId $_) -ErrorAction SilentlyContinue).DistinguishedName })
     $adOk = '\\(Domain Admins|Enterprise Admins|Administrators|Key Admins|Enterprise Key Admins|Domain Controllers|Enterprise Domain Controllers|Enterprise Read-only Domain Controllers|Cert Publishers|Terminal Server License Servers|Windows Authorization Access Group|Pre-Windows 2000 Compatible Access|SYSTEM|SELF|ENTERPRISE DOMAIN CONTROLLERS)$|^CREATOR OWNER$'
     $memberGuid = 'bf9679c0-0de6-11d0-a285-00aa003049e2'
     foreach ($dn in $targets | Where-Object { $_ }) {
@@ -861,7 +896,7 @@ if ($shell -and $shell -notmatch '^(?i)explorer\.exe$') { Flag "Winlogon Shell =
 if ($uinit -and $uinit -notmatch '^(?i)C:\\Windows\\system32\\userinit\.exe,?$') { Flag "Winlogon Userinit = '$uinit' (should be C:\Windows\system32\userinit.exe,)" }
 if ((Get-RegValue $wl 'AutoAdminLogon') -eq '1') { Flag "AutoAdminLogon = 1: Windows signs in automatically as '$(Get-RegValue $wl 'DefaultUserName')'" }
 $dpw = Get-RegValue $wl 'DefaultPassword'
-if ($dpw) { Flag "Winlogon DefaultPassword stores a password in plain text: '$dpw' (could also be a forensics answer)" }
+if ($dpw) { Flag "Winlogon DefaultPassword stores a password in plain text: '$dpw' (could also be a forensics answer)" "Winlogon DefaultPassword stores a password in plain text: '$maskTxt' (could also be a forensics answer)" }
 $appinit = Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows' 'AppInit_DLLs'
 if ($appinit) { Flag "AppInit_DLLs = '$appinit'" }
 $notif = Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' 'Notification Packages'
@@ -964,13 +999,15 @@ Get-ChildItem 'C:\Users\*\Documents\WindowsPowerShell\*profile.ps1' -Force | For
 
 Out-Line ''
 Info 'Listening ports and the program behind each:'
-Get-NetTCPConnection -State Listen | Sort-Object LocalPort -Unique | ForEach-Object {
-    $proc = Get-Process -Id $_.OwningProcess
-    Info ("TCP {0,-6} pid {1,-6} {2,-22} {3}" -f $_.LocalPort, $_.OwningProcess, $proc.ProcessName, $proc.Path)
+# One line per port AND program, with every address it listens on: a second program on a port that another one also uses
+# (a backdoor bound to one interface) is not hidden.
+Get-NetTCPConnection -State Listen | Sort-Object LocalPort, OwningProcess | Group-Object LocalPort, OwningProcess | ForEach-Object {
+    $lc = $_.Group[0]; $proc = Get-Process -Id $lc.OwningProcess
+    Info ("TCP {0,-6} pid {1,-6} {2,-22} {3}  on {4}" -f $lc.LocalPort, $lc.OwningProcess, $proc.ProcessName, $proc.Path, ((@($_.Group | ForEach-Object { $_.LocalAddress }) | Select-Object -Unique) -join ', '))
 }
-Get-NetUDPEndpoint | Where-Object { $_.LocalAddress -in '0.0.0.0','::' } | Sort-Object LocalPort -Unique | Select-Object -First 25 | ForEach-Object {
-    $proc = Get-Process -Id $_.OwningProcess
-    Info ("UDP {0,-6} pid {1,-6} {2}" -f $_.LocalPort, $_.OwningProcess, $proc.ProcessName)
+Get-NetUDPEndpoint | Where-Object { $_.LocalAddress -in '0.0.0.0','::' } | Sort-Object LocalPort, OwningProcess | Group-Object LocalPort, OwningProcess | Select-Object -First 25 | ForEach-Object {
+    $lc = $_.Group[0]; $proc = Get-Process -Id $lc.OwningProcess
+    Info ("UDP {0,-6} pid {1,-6} {2}" -f $lc.LocalPort, $lc.OwningProcess, $proc.ProcessName)
 }
 foreach ($c in Get-NetTCPConnection -State Established | Where-Object { $_.RemoteAddress -notmatch '^(127\.|::1|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fe80)' }) {
     Check ("Outbound to {0}:{1} from {2}" -f $c.RemoteAddress, $c.RemotePort, (Get-Process -Id $c.OwningProcess).Path)
@@ -1294,4 +1331,11 @@ Section "DONE: $script:FlagCount [!] findings"
 Info "Full report saved to: $reportPath"
 Info 'Next: fix what matches the README, re-check the score report after each change, and write down what you changed.'
 $script:Report | Out-File -FilePath $reportPath -Encoding UTF8
+# The report names accounts, backdoors and weak spots: only Administrators, SYSTEM and the account that ran the audit may read it.
+try {
+    $racl = New-Object Security.AccessControl.FileSecurity
+    $racl.SetAccessRuleProtection($true, $false)
+    foreach ($sidv in @('S-1-5-32-544', 'S-1-5-18', $me.User.Value) | Select-Object -Unique) { $racl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sidv), 'FullControl', 'Allow'))) }
+    [IO.File]::SetAccessControl($reportPath, $racl)
+} catch { Write-Host "Could not limit who can read the report ($($_.Exception.Message))" -ForegroundColor Yellow }
 Remove-Item $tmpInf -Force

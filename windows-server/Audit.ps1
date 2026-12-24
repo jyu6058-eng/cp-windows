@@ -17,13 +17,39 @@
   [?]  = needs a human decision (check against the README)
   Plain lines are information.
 
+  Plain-text passwords it finds (Winlogon DefaultPassword, Group Policy Preference
+  cpassword, a password line in a SYSVOL/NETLOGON script) are shown ON SCREEN ONLY: write
+  down what a Forensics Question needs (Harden.ps1 removes DefaultPassword). The saved report
+  says <hidden> instead. It also hides passwords that appear inside other lines (password=...,
+  "net user NAME PASSWORD", "net use \\server\share PASSWORD", schtasks /RP, -Password,
+  ConvertTo-SecureString '...', user:password@ in a URL) and account descriptions that mention
+  a password. -ShowPasswordsInReport saves them in the report too (only if you really need that).
+  The report file can be read only by Administrators (elevated), SYSTEM and the account
+  that ran the audit. With no Desktop folder (e.g. running as SYSTEM) the report goes
+  into this script's folder (or TEMP), never the Public desktop (every user can read it).
+
+  Hostile images: for its own process it puts System32, Windows, Wbem and
+  WindowsPowerShell\v1.0 first in PATH, so a fake secedit/auditpol/net/sc planted in an
+  earlier PATH folder never runs. The machine PATH is only read and reported.
+  Built-in groups are matched by SID for local admin groups, AD privileged groups,
+  DCSync rights, certificate templates and CA permissions, so a non-English image is
+  still checked. Share access, AD object/GPO permission allowlists still use English
+  names: on a non-English image, read those sections yourself.
+
+  AD Certificate Services: ESC1, ESC2, ESC3, ESC4 (published templates, read from AD),
+  ESC6 and ESC7 (CA registry: only on the server that runs the CA, DC or member server)
+  and ESC8 (web enrollment without HTTPS + Extended Protection, shown as [?]).
+
 .USAGE
-  Right-click PowerShell > Run as administrator, then:
-    Set-ExecutionPolicy -Scope Process Bypass -Force
-    .\Audit.ps1            # normal run (about 1-3 minutes)
-    .\Audit.ps1 -Deep      # also checks signatures of System32 executables (slow)
-    .\Audit.ps1 -Quick     # skip the slow disk-wide file searches (good for re-checks)
-    .\Audit.ps1 -Force     # run on a Windows 10/11 workstation anyway (not what it is tuned for)
+  Easiest: right-click START-HERE.cmd > Run as administrator, then pick Audit.
+  By hand, from an elevated PowerShell or Command Prompt in this folder:
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1          # normal run (about 1-3 minutes)
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1 -Deep    # also checks signatures of System32 executables (slow)
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1 -Quick   # skip the slow disk-wide file searches (good for re-checks)
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1 -Force   # run on a Windows 10/11 workstation anyway (not what it is tuned for)
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Audit.ps1 -ShowPasswordsInReport   # also save found plain-text passwords in the report (default: on screen only)
+  -NoProfile keeps a planted profile.ps1 from running inside the audit. If BROKEN TOOLS
+  reports a PATH hijack, type the full path: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
 
   Answer the Forensics Questions BEFORE running anything that changes the system.
   This script is read-only, so it is safe to run first.
@@ -32,16 +58,48 @@
 param(
     [switch]$Deep,
     [switch]$Quick,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$ShowPasswordsInReport
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
+# Hostile images plant fake Windows commands (secedit.exe, net.exe...) in a PATH folder that comes before System32.
+# For this process only, put the real Windows folders first and make sure .EXE resolves. The machine PATH is only read below.
+$sysDir = [Environment]::SystemDirectory   # from Windows itself, not from an environment variable
+$pathFirst = @($sysDir, [IO.Path]::GetDirectoryName($sysDir), "$sysDir\Wbem", "$sysDir\WindowsPowerShell\v1.0")
+$env:Path = (@($pathFirst) + @(([string]$env:Path) -split ';' | Where-Object { $_ -and $pathFirst -notcontains $_.TrimEnd('\') })) -join ';'
+if ((([string]$env:PATHEXT) -split ';') -notcontains '.EXE') { $env:PATHEXT = '.COM;.EXE;.BAT;.CMD;' + $env:PATHEXT }
 $script:Report = New-Object System.Collections.Generic.List[string]
 $script:FlagCount = 0
-
-function Out-Line([string]$text, [string]$color = 'Gray') {
+$maskTxt = '<hidden: shown on screen only>'   # replaces plain-text passwords in the saved report (unless -ShowPasswordsInReport)
+# Passwords that sit inside any other line (a scheduled task, a Run key, a service, a description, a config line):
+# the value after password= / pwd: / pass: / cpassword="..", "net user NAME PASS", "net use \\server\share PASS" or
+# "/user:NAME PASS", schtasks /RP or /P PASS, ConvertTo-SecureString 'PASS', -Password PASS, and user:PASS@ in a URL.
+# Group 1 is kept, group 2 (the password) is replaced. Order matters: ConvertTo-SecureString before -Password.
+$secretRx = @(
+    '(?i)(\b(?:c?password|passwd|pwd|pw|pass|secret)\b\s*[=:]\s*)("[^"]*"|''[^'']*''|[^\s;,''"<>]+)'
+    '(?i)(\bnet1?(?:\.exe)?\s+user\s+(?:"[^"]+"|[^\s/"]+)\s+)("[^"]*"|[^\s/"]+)'
+    '(?i)(\bnet1?(?:\.exe)?\s+use\s+(?:[A-Z]:\s+|\*\s+)?\\\\\S+\s+)("[^"]*"|[^\s/"]+)'
+    '(?i)(\bnet1?(?:\.exe)?\s+use\b[^\r\n]*?\s/u(?:ser)?:(?:"[^"]+"|\S+)\s+)("[^"]*"|[^\s/"]+)'
+    '(?i)(\bschtasks(?:\.exe)?\b[^\r\n]*?\s/R?P\s+)("[^"]*"|[^\s/"]+)'
+    '(?i)(ConvertTo-SecureString\s+(?:-String\s+)?)("[^"]*"|''[^'']*''|[^\s|;)]+)'
+    '(?i)(\s-(?:Account)?Password\s+)("[^"]*"|''[^'']*''|(?![(<])[^\s|;)]+)'
+    '(?i)(://[^/\s:@]+:)([^\s/]+)(?=@[^@\s/]+)'
+)
+function Hide-Secret([string]$s) {
+    if ($ShowPasswordsInReport -or -not $s) { return $s }
+    foreach ($rx in $secretRx) { $s = $s -replace $rx, ('${1}' + $maskTxt) }
+    return $s
+}
+$script:MaskedLines = 0
+# Screen: always the full line (Forensics Questions may need a password). Report: reportText (the same line with its
+# password masked) and Hide-Secret, unless -ShowPasswordsInReport.
+function Out-Line([string]$text, [string]$color = 'Gray', [string]$reportText = '') {
     Write-Host $text -ForegroundColor $color
-    $script:Report.Add($text)
+    $rep = if ($reportText -and -not $ShowPasswordsInReport) { $reportText } else { $text }
+    $rep = Hide-Secret $rep
+    if ($rep -cne $text) { $script:MaskedLines++ }
+    $script:Report.Add($rep)
 }
 function Section([string]$title) {
     Out-Line ''
@@ -49,14 +107,25 @@ function Section([string]$title) {
     Out-Line "  $title" 'Cyan'
     Out-Line ('=' * 78) 'DarkCyan'
 }
-function Flag([string]$text)  { $script:FlagCount++; Out-Line "[!] $text" 'Red' }
+function Flag([string]$text, [string]$reportText = '') { $script:FlagCount++; Out-Line "[!] $text" 'Red' $(if ($reportText) { "[!] $reportText" }) }   # reportText: same line with the secret masked
 function Check([string]$text) { Out-Line "[?] $text" 'Yellow' }
 function Info([string]$text)  { Out-Line "    $text" 'Gray' }
 function Good([string]$text)  { Out-Line "[ok] $text" 'Green' }
-function Out-Table($obj) {
-    if ($null -eq $obj) { return }
-    $s = ($obj | Format-Table -AutoSize -Wrap | Out-String -Width 220).TrimEnd()
-    foreach ($l in ($s -split "`r?`n")) { Out-Line $l 'Gray' }
+# $reportObj: the same rows for the saved report, e.g. with password-looking descriptions hidden (Hide-PwDescription)
+function Out-Table($obj, $reportObj = $null) {
+    if ($null -eq $obj -or @($obj).Count -eq 0) { return }
+    $fmt = { param($o) @((($o | Format-Table -AutoSize -Wrap | Out-String -Width 220).TrimEnd()) -split "`r?`n") }
+    $s = & $fmt $obj
+    if ($null -eq $reportObj -or $ShowPasswordsInReport) { foreach ($l in $s) { Out-Line $l 'Gray' }; return }
+    foreach ($l in $s) { Write-Host $l -ForegroundColor Gray }
+    $r = & $fmt $reportObj
+    if (($r -join "`n") -cne ($s -join "`n")) { $script:MaskedLines++ }
+    foreach ($l in $r) { $script:Report.Add((Hide-Secret $l)) }
+}
+# Images often keep a password in an account's description ("temp password Summer2024"): hide such descriptions in the report.
+$pwDescRx = '(?i)pass|pwd|\bpw\b|secret|cred|kennwort|contrase'
+function Hide-PwDescription($rows) {
+    return @($rows | ForEach-Object { if ("$($_.Description)" -match $pwDescRx) { $c = $_.PSObject.Copy(); $c.Description = $maskTxt; $c } else { $_ } })
 }
 function Get-RegValue([string]$path, [string]$name) {
     $k = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
@@ -71,6 +140,8 @@ function Is-Engine([string]$p) { return ($p -match $engineRx) }
 # One failing check must not cost the whole report (a broken image can make almost any command throw).
 trap { Out-Line "[?] One check stopped with an error and was skipped: $($_.Exception.Message)" 'Yellow'; continue }
 $engineUserRx = '^(?i)(magistrate|aeacus|cyberpatriot|ccsclient)$'   # accounts a scoring engine runs as (Mushroom Kingdom: AD user MAGISTRATE)
+# Low-privileged principals by SID (same in every language): Everyone, Anonymous, Authenticated Users, Users, Guests, Domain Users/Guests/Computers
+$lowSidRx = '^S-1-1-0$|^S-1-5-7$|^S-1-5-11$|^S-1-5-32-54[56]$|^S-1-5-21-[\d-]+-51[345]$'
 
 # ---------------------------------------------------------------- preflight
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -88,7 +159,7 @@ if ($productType -eq 1 -and -not $Force) {
 $me          = [Security.Principal.WindowsIdentity]::GetCurrent()
 $stamp       = Get-Date -Format 'yyyyMMdd-HHmmss'
 $desktop     = [Environment]::GetFolderPath('Desktop')
-if (-not $desktop -or -not (Test-Path $desktop)) { $desktop = Join-Path $env:PUBLIC 'Desktop' }   # e.g. running as SYSTEM
+if (-not $desktop -or -not (Test-Path $desktop)) { $desktop = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP } }   # e.g. running as SYSTEM; never the Public desktop (every user can read it)
 $reportPath  = Join-Path $desktop "CP-Audit-$stamp.txt"
 
 Section 'SYSTEM'
@@ -196,12 +267,13 @@ Info 'Debugger values on powershell.exe, cmd.exe or regedit.exe (IFEO) are liste
 Section 'USER AUDITING  (compare every name below with the README)'
 if (-not $isDC) {
     $users = Get-LocalUser
-    Out-Table ($users | Select-Object Name, Enabled,
+    $userRows = @($users | Select-Object Name, Enabled,
         @{n='RID';e={$_.SID.Value.Split('-')[-1]}},
         PasswordRequired, UserMayChangePassword,
         @{n='PwdExpires';e={ if ($_.PasswordExpires) { $_.PasswordExpires.ToString('yyyy-MM-dd') } else { 'NEVER' } }},
         @{n='LastLogon';e={ if ($_.LastLogon) { $_.LastLogon.ToString('yyyy-MM-dd') } else { '' } }},
         Description)
+    Out-Table $userRows (Hide-PwDescription $userRows)   # screen: full descriptions; report: password-looking ones hidden
     foreach ($u in $users) {
         $rid = $u.SID.Value.Split('-')[-1]
         if ($u.Name -match $engineUserRx) { Info "User '$($u.Name)': scoring engine account - leave it alone"; continue }
@@ -225,19 +297,28 @@ if (-not $isDC) {
         }
         if ($members) {
             $line = "{0,-35} {1}" -f $g.Name, ($members -join ', ')
-            if ($g.Name -in 'Administrators','Remote Desktop Users','Backup Operators','Remote Management Users','Hyper-V Administrators','Network Configuration Operators','Event Log Readers','Power Users') { Check $line } else { Info $line }
+            # By SID (any language): Administrators, Remote Desktop Users, Backup Operators, Remote Management Users, Hyper-V Administrators, Network Configuration Operators, Event Log Readers, Power Users
+            if ($g.SID.Value -in 'S-1-5-32-544','S-1-5-32-555','S-1-5-32-551','S-1-5-32-580','S-1-5-32-578','S-1-5-32-556','S-1-5-32-573','S-1-5-32-547') { Check $line } else { Info $line }
         }
     }
 }
 else {
     Import-Module ActiveDirectory
+    # Built-in AD groups by SID, so a DC installed in another language is still checked (DnsAdmins has no fixed SID: by name).
+    $dSid = (Get-ADDomain).DomainSID.Value
+    $wkSid = @{ 'Administrators' = 'S-1-5-32-544'; 'Account Operators' = 'S-1-5-32-548'; 'Server Operators' = 'S-1-5-32-549'; 'Print Operators' = 'S-1-5-32-550'; 'Backup Operators' = 'S-1-5-32-551'
+                'Pre-Windows 2000 Compatible Access' = 'S-1-5-32-554'; 'Remote Desktop Users' = 'S-1-5-32-555'; 'Remote Management Users' = 'S-1-5-32-580'
+                'Domain Admins' = "$dSid-512"; 'Cert Publishers' = "$dSid-517"; 'Schema Admins' = "$dSid-518"; 'Enterprise Admins' = "$dSid-519"; 'Group Policy Creator Owners' = "$dSid-520"
+                'Protected Users' = "$dSid-525"; 'Key Admins' = "$dSid-526"; 'Enterprise Key Admins' = "$dSid-527" }
+    function Get-PrivId([string]$n) { if ($dSid -and $wkSid.ContainsKey($n)) { return $wkSid[$n] }; return $n }
     $adUsers = Get-ADUser -Filter * -Properties Enabled, PasswordNeverExpires, PasswordNotRequired, DoesNotRequirePreAuth, AllowReversiblePasswordEncryption, TrustedForDelegation,
         TrustedToAuthForDelegation, 'msDS-AllowedToDelegateTo', AccountNotDelegated, CannotChangePassword, userAccountControl, PrimaryGroupID, SIDHistory, adminCount,
         ServicePrincipalName, Description, LastLogonDate, PasswordLastSet, MemberOf
-    Out-Table ($adUsers | Select-Object SamAccountName, Enabled, PasswordNeverExpires, PasswordNotRequired, DoesNotRequirePreAuth, AllowReversiblePasswordEncryption, @{n='SPN';e={($_.ServicePrincipalName -join ';')}}, Description)
+    $adRows = @($adUsers | Select-Object SamAccountName, Enabled, PasswordNeverExpires, PasswordNotRequired, DoesNotRequirePreAuth, AllowReversiblePasswordEncryption, @{n='SPN';e={($_.ServicePrincipalName -join ';')}}, Description)
+    Out-Table $adRows (Hide-PwDescription $adRows)   # screen: full descriptions; report: password-looking ones hidden
     # Members of the admin groups, including members through primaryGroupID (they never show in the member attribute or in dsa.msc's Members tab).
     $privRid = @{ 512 = 'Domain Admins'; 518 = 'Schema Admins'; 519 = 'Enterprise Admins'; 544 = 'Administrators' }
-    $privDn = @('Domain Admins', 'Enterprise Admins', 'Schema Admins', 'Administrators' | ForEach-Object { (Get-ADGroup $_ -ErrorAction SilentlyContinue).DistinguishedName } | Where-Object { $_ })
+    $privDn = @('Domain Admins', 'Enterprise Admins', 'Schema Admins', 'Administrators' | ForEach-Object { (Get-ADGroup (Get-PrivId $_) -ErrorAction SilentlyContinue).DistinguishedName } | Where-Object { $_ })
     foreach ($u in $adUsers) {
         $sam = $u.SamAccountName; $rid = [int]($u.SID.Value -split '-')[-1]
         if ($sam -eq 'krbtgt') {
@@ -289,7 +370,7 @@ else {
     $priv = 'Administrators','Domain Admins','Enterprise Admins','Schema Admins','Account Operators','Backup Operators','Server Operators','Print Operators','DnsAdmins','Group Policy Creator Owners',
             'Key Admins','Enterprise Key Admins','Cert Publishers','Remote Desktop Users','Pre-Windows 2000 Compatible Access','Remote Management Users','Protected Users'
     foreach ($g in $priv) {
-        $grp = Get-ADGroup -Identity $g -Properties member -ErrorAction SilentlyContinue
+        $grp = Get-ADGroup -Identity (Get-PrivId $g) -Properties member -ErrorAction SilentlyContinue
         if (-not $grp) { continue }
         $names = @($grp.member | ForEach-Object { ($_ -split ',')[0] -replace '^CN=' })
         $gRid = [int]($grp.SID.Value -split '-')[-1]
@@ -308,7 +389,9 @@ else {
     foreach ($ace in $acl.Access) {
         if ($replGuids -contains $ace.ObjectType.ToString() -and $ace.AccessControlType -eq 'Allow') {
             $who = $ace.IdentityReference.Value
-            if ($who -match 'Domain Controllers|Enterprise Domain Controllers|Enterprise Read-only Domain Controllers|BUILTIN\\Administrators|Read-only Domain Controllers') { Info "    $who" }
+            $whoSid = $who; try { $whoSid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch {}
+            # By SID, so a look-alike name ('Domain Controllers Backup') cannot hide here: Enterprise RODCs (498), Domain Controllers (516), RODCs (521), Enterprise DCs, Administrators
+            if ($whoSid -match '^S-1-5-21-[\d-]+-(498|516|521)$|^S-1-5-9$|^S-1-5-32-544$') { Info "    $who" }
             else { Flag "$who has replication (DCSync) rights on the domain" }
         }
     }
@@ -332,7 +415,8 @@ else {
     $pwWords = '(?i)password|passwd|\bpwd\b|/user:|-Credential|ConvertTo-SecureString|net use .*\s/u'
     foreach ($f in Get-ChildItem "$sysvolRoot\*\scripts", "$sysvolRoot\*\Policies\*\*\Scripts" -Recurse -File -Include *.bat, *.cmd, *.ps1, *.vbs, *.js, *.txt, *.ini, *.kix -ErrorAction SilentlyContinue) {
         $hit = Select-String -LiteralPath $f.FullName -Pattern $pwWords -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($hit) { Flag "SYSVOL/NETLOGON script with a password in it (every domain user can read SYSVOL): $($f.FullName) line $($hit.LineNumber): $($hit.Line.Trim())" }
+        $hitMsg = "SYSVOL/NETLOGON script with a password in it (every domain user can read SYSVOL): $($f.FullName) line $($hit.LineNumber): "
+        if ($hit) { Flag "$hitMsg$($hit.Line.Trim())" "$hitMsg$maskTxt" }
     }
     Info 'Group Policy Preferences (Groups, Services, ScheduledTasks, Drives, DataSources, Files, Registry):'
     # MS14-025: Microsoft published the AES key for GPP "cpassword", so anyone who can read SYSVOL can decrypt it.
@@ -353,7 +437,8 @@ else {
                 $plain = [Text.Encoding]::Unicode.GetString($aes.CreateDecryptor().TransformFinalBlock($enc, 0, $enc.Length))
             } catch {}
             $acct = if ($xt -match '(userName|runAs|accountName)="([^"]+)"') { $Matches[2] } else { '?' }
-            Flag "Group Policy Preference stores a password anyone can decrypt (cpassword, MS14-025) in GPO '$gp': $($x.FullName)  account '$acct', password '$plain'. Delete that preference item in gpmc.msc and change that password."
+            $gppMsg = "Group Policy Preference stores a password anyone can decrypt (cpassword, MS14-025) in GPO '$gp': $($x.FullName)  account '$acct', password '"
+            Flag "$gppMsg$plain'. Delete that preference item in gpmc.msc and change that password." "$gppMsg$maskTxt'. Delete that preference item in gpmc.msc and change that password."
         }
         if (-not $cps.Count) { Check "GPO '$gp' preference file: $($x.FullName)  (what does it add? a local admin, a service, a scheduled task, a drive...)" }
     }
@@ -400,7 +485,7 @@ else {
     Info 'Dangerous permissions on privileged AD objects (dsa.msc > View > Advanced Features > Security tab):'
     $domain = Get-ADDomain
     $targets = @($domain.DistinguishedName, "CN=AdminSDHolder,CN=System,$($domain.DistinguishedName)") +
-               @('Domain Admins','Enterprise Admins','Schema Admins','Administrators' | ForEach-Object { (Get-ADGroup $_ -ErrorAction SilentlyContinue).DistinguishedName })
+               @('Domain Admins','Enterprise Admins','Schema Admins','Administrators' | ForEach-Object { (Get-ADGroup (Get-PrivId $_) -ErrorAction SilentlyContinue).DistinguishedName })
     $adOk = '\\(Domain Admins|Enterprise Admins|Administrators|Key Admins|Enterprise Key Admins|Domain Controllers|Enterprise Domain Controllers|Enterprise Read-only Domain Controllers|Cert Publishers|Terminal Server License Servers|Windows Authorization Access Group|Pre-Windows 2000 Compatible Access|SYSTEM|SELF|ENTERPRISE DOMAIN CONTROLLERS)$|^CREATOR OWNER$'
     $memberGuid = 'bf9679c0-0de6-11d0-a285-00aa003049e2'
     $zeroGuid = '00000000-0000-0000-0000-000000000000'
@@ -457,29 +542,36 @@ else {
     $cas = @(Get-ADObject -SearchBase "CN=Enrollment Services,$pks" -Filter "objectClass -eq 'pKIEnrollmentService'" -Properties certificateTemplates, dNSHostName -ErrorAction SilentlyContinue)
     if (-not $cas.Count) { Info '    no enterprise CA in this forest' }
     else {
-        foreach ($ca in $cas) { Info "    CA '$($ca.Name)' on $($ca.dNSHostName): $(@($ca.certificateTemplates).Count) published templates" }
+        foreach ($ca in $cas) { Info "    CA '$($ca.Name)' on $($ca.dNSHostName): $(@($ca.certificateTemplates).Count) published templates$(if ([string]$ca.dNSHostName -notmatch "^(?i)$([regex]::Escape($env:COMPUTERNAME))(\.|$)") { '  (another server: run Audit.ps1 there too for its CA settings, ESC6/ESC7/ESC8)' })" }
         $published = @($cas | ForEach-Object { $_.certificateTemplates } | Sort-Object -Unique)
         $authEku = '1.3.6.1.5.5.7.3.2', '1.3.6.1.5.2.3.4', '1.3.6.1.4.1.311.20.2.2', '2.5.29.37.0'   # client auth, PKINIT, smart card logon, any purpose
         $enrollGuids = '0e10c968-78fb-11d2-90d4-00c04f79dc55', 'a05b8cc2-17bc-4802-a710-e7c15ab866a2', '00000000-0000-0000-0000-000000000000'
-        $lowPriv = '(?i)\\(Domain Users|Domain Computers|Users)$|^NT AUTHORITY\\Authenticated Users$|^Everyone$|^BUILTIN\\Users$'
-        foreach ($t in Get-ADObject -SearchBase "CN=Certificate Templates,$pks" -Filter "objectClass -eq 'pKICertificateTemplate'" -Properties 'msPKI-Certificate-Name-Flag', 'pKIExtendedKeyUsage', 'msPKI-Enrollment-Flag', 'msPKI-RA-Signature', nTSecurityDescriptor -ErrorAction SilentlyContinue) {
+        $lowPriv = '(?i)\\(Domain Users|Domain Computers|Users)$|^NT AUTHORITY\\Authenticated Users$|^Everyone$|^BUILTIN\\Users$'   # by name: only when the SID cannot be looked up
+        foreach ($t in Get-ADObject -SearchBase "CN=Certificate Templates,$pks" -Filter "objectClass -eq 'pKICertificateTemplate'" -Properties 'msPKI-Certificate-Name-Flag', 'pKIExtendedKeyUsage', 'msPKI-Certificate-Application-Policy', 'msPKI-Enrollment-Flag', 'msPKI-RA-Signature', nTSecurityDescriptor -ErrorAction SilentlyContinue) {
             if ($published -notcontains $t.Name) { continue }
-            $aces = @($t.nTSecurityDescriptor.Access | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -match $lowPriv })
+            $aces = @(foreach ($tr in $t.nTSecurityDescriptor.Access) {
+                if ($tr.AccessControlType -ne 'Allow') { continue }
+                $trSid = [string]$tr.IdentityReference; try { $trSid = $tr.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch {}
+                if ($trSid -match $lowSidRx -or $tr.IdentityReference.Value -match $lowPriv) { $tr }
+            })
             $canEnroll = @($aces | Where-Object { ([string]$_.ActiveDirectoryRights -match 'ExtendedRight' -and $enrollGuids -contains $_.ObjectType.ToString()) -or [string]$_.ActiveDirectoryRights -match 'GenericAll' }).Count -gt 0
             $canEdit = @($aces | Where-Object { [string]$_.ActiveDirectoryRights -match 'GenericAll|GenericWrite|WriteDacl|WriteOwner|WriteProperty' }) | Select-Object -First 1
-            $ekus = @($t.pKIExtendedKeyUsage | Where-Object { $_ })
+            $ekus = @(@($t.pKIExtendedKeyUsage) + @($t.'msPKI-Certificate-Application-Policy') | Where-Object { $_ } | Select-Object -Unique)   # v2+ templates also use Application Policies
             $auth = ($ekus.Count -eq 0) -or (@($ekus | Where-Object { $authEku -contains $_ }).Count -gt 0)
             $supplies = ([int]$t.'msPKI-Certificate-Name-Flag' -band 1) -ne 0        # CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT
             $approval = ([int]$t.'msPKI-Enrollment-Flag' -band 2) -ne 0             # CT_FLAG_PEND_ALL_REQUESTS (manager approval)
-            if ($canEnroll -and $supplies -and $auth -and -not $approval -and [int]$t.'msPKI-RA-Signature' -eq 0) {
+            $open = $canEnroll -and -not $approval -and [int]$t.'msPKI-RA-Signature' -eq 0   # a low-privileged user gets it: no approval, no authorized signature
+            if ($open -and $supplies -and $auth) {
                 Flag "Certificate template '$($t.Name)' (ESC1): any domain user can enroll, choose the subject name, and log on with it as anyone. In certtmpl.msc: Subject Name = Build from AD, or require manager approval, or remove Enroll for Domain Users/Authenticated Users"
+            }
+            elseif ($open -and ($ekus.Count -eq 0 -or $ekus -contains '2.5.29.37.0')) {
+                Flag "Certificate template '$($t.Name)' (ESC2): any domain user can enroll for $(if ($ekus.Count) { 'an Any Purpose' } else { 'an unrestricted (no EKU)' }) certificate (it works as an enrollment agent or a logon certificate). In certtmpl.msc: Extensions > Application Policies = only what it needs, or require manager approval, or remove Enroll for Domain Users/Authenticated Users"
+            }
+            if ($open -and $ekus -contains '1.3.6.1.4.1.311.20.2.1') {   # Certificate Request Agent
+                Flag "Certificate template '$($t.Name)' (ESC3): any domain user can enroll for an enrollment agent certificate, then request certificates on behalf of any user (an admin). In certtmpl.msc: require manager approval or remove Enroll for Domain Users/Authenticated Users; certsrv.msc > the CA > Properties > Enrollment Agents = restrict"
             }
             if ($canEdit) { Flag "Certificate template '$($t.Name)' (ESC4): $($canEdit.IdentityReference.Value) has $($canEdit.ActiveDirectoryRights) on it" }
         }
-    }
-    foreach ($cfgKey in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration' -ErrorAction SilentlyContinue) {
-        $ef = Get-RegValue "$($cfgKey.PSPath)\PolicyModules\CertificateAuthority_MicrosoftDefault.Policy" 'EditFlags'
-        if ($null -ne $ef -and ([int64]$ef -band 0x40000)) { Flag "CA '$($cfgKey.PSChildName)' has EDITF_ATTRIBUTESUBJECTALTNAME2 (ESC6: any request can name any user). Fix: certutil -setreg policy\EditFlags -EDITF_ATTRIBUTESUBJECTALTNAME2; Restart-Service CertSvc" }
     }
 
     Out-Line ''
@@ -492,6 +584,36 @@ else {
                 Flag "GPO '$($gpo.DisplayName)' can be edited by $($perm.Trustee.Name) ($($perm.Permission))"
             }
         }
+    }
+}
+# A CA keeps its own settings in the registry of the server that runs it (the DC on most images, sometimes a member server).
+foreach ($cfgKey in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration' -ErrorAction SilentlyContinue) {
+    Out-Line ''
+    Info "Certificate Authority '$($cfgKey.PSChildName)' runs on this server (its settings: certsrv.msc):"
+    $ef = Get-RegValue "$($cfgKey.PSPath)\PolicyModules\CertificateAuthority_MicrosoftDefault.Policy" 'EditFlags'
+    if ($null -ne $ef -and ([int64]$ef -band 0x40000)) { Flag "CA '$($cfgKey.PSChildName)' has EDITF_ATTRIBUTESUBJECTALTNAME2 (ESC6: any request can name any user). Fix: certutil -setreg policy\EditFlags -EDITF_ATTRIBUTESUBJECTALTNAME2; Restart-Service CertSvc" }
+    # ESC7: Manage CA (1) or Issue and Manage Certificates (2) for a non-admin: they can turn ESC6 on, or approve their own request for an admin certificate
+    $caSd = $cfgKey.GetValue('Security', $null)
+    if ($caSd -is [byte[]]) {
+        foreach ($ace in [Security.AccessControl.RawSecurityDescriptor]::new($caSd, 0).DiscretionaryAcl) {
+            if ($ace -isnot [Security.AccessControl.CommonAce] -or [string]$ace.AceQualifier -ne 'AccessAllowed' -or -not ($ace.AccessMask -band 3)) { continue }
+            $sidv = $ace.SecurityIdentifier.Value
+            if ($sidv -match '^S-1-5-32-544$|^S-1-5-18$|^S-1-5-21-[\d-]+-(512|519)$') { continue }   # Administrators, SYSTEM, Domain Admins, Enterprise Admins (the Windows defaults)
+            $caWho = $sidv; try { $caWho = $ace.SecurityIdentifier.Translate([Security.Principal.NTAccount]).Value } catch {}
+            $caRights = @($(if ($ace.AccessMask -band 1) { 'Manage CA' }), $(if ($ace.AccessMask -band 2) { 'Issue and Manage Certificates' }) | Where-Object { $_ }) -join ' + '
+            $line = "CA '$($cfgKey.PSChildName)' gives $caWho '$caRights' (ESC7: can turn on ESC6 or approve a request for an admin certificate). Fix: certsrv.msc > the CA > Properties > Security"
+            if ($sidv -match $lowSidRx) { Flag $line } else { Check $line }
+        }
+    }
+}
+# ESC8: certificate web enrollment (http://server/certsrv) without HTTPS + Extended Protection accepts a relayed NTLM logon (a DC's) and issues a certificate for it.
+if ($productType -ne 1 -and (Get-WindowsFeature ADCS-Web-Enrollment -ErrorAction SilentlyContinue).Installed) {
+    Import-Module WebAdministration -ErrorAction SilentlyContinue
+    if (Get-Module WebAdministration) {
+        $wSsl = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location 'Default Web Site/CertSrv' -Filter system.webServer/security/access -Name sslFlags
+        $wEpa = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location 'Default Web Site/CertSrv' -Filter system.webServer/security/authentication/windowsAuthentication/extendedProtection -Name tokenChecking
+        if ($wSsl -and $wSsl.PSObject.Properties['Value']) { $wSsl = $wSsl.Value }; if ($wEpa -and $wEpa.PSObject.Properties['Value']) { $wEpa = $wEpa.Value }
+        if ([string]$wSsl -notmatch '(^|,)\s*Ssl\s*(,|$)' -or [string]$wEpa -ne 'Require') { Check "CA Web Enrollment (/CertSrv) does not require HTTPS + Extended Protection (SSL flags '$wSsl', Extended Protection '$wEpa'). ESC8: an attacker can relay a DC's NTLM logon to it and get a certificate for the DC. If the README needs it: IIS Manager > Default Web Site > CertSrv > SSL Settings = Require SSL, and Authentication > Windows Authentication > Advanced Settings > Extended Protection = Required. Otherwise ask before removing the role." }
     }
 }
 
@@ -1120,7 +1242,7 @@ if ($shell -and $shell -notmatch '^(?i)explorer\.exe$') { Flag "Winlogon Shell =
 if ($uinit -and $uinit -notmatch '^(?i)C:\\Windows\\system32\\userinit\.exe,?$') { Flag "Winlogon Userinit = '$uinit' (should be C:\Windows\system32\userinit.exe,)" }
 if ((Get-RegValue $wl 'AutoAdminLogon') -eq '1') { Flag "AutoAdminLogon = 1: Windows signs in automatically as '$(Get-RegValue $wl 'DefaultUserName')'" }
 $dpw = Get-RegValue $wl 'DefaultPassword'
-if ($dpw) { Flag "Winlogon DefaultPassword stores a password in plain text: '$dpw' (could also be a forensics answer)" }
+if ($dpw) { Flag "Winlogon DefaultPassword stores a password in plain text: '$dpw' (could also be a forensics answer)" "Winlogon DefaultPassword stores a password in plain text: '$maskTxt' (could also be a forensics answer)" }
 $appinit = Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows' 'AppInit_DLLs'
 if ($appinit) { Flag "AppInit_DLLs = '$appinit'" }
 $notif = Get-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' 'Notification Packages'
@@ -1258,13 +1380,15 @@ Get-ChildItem 'C:\Users\*\Documents\WindowsPowerShell\*profile.ps1' -Force | For
 
 Out-Line ''
 Info 'Listening ports and the program behind each:'
-Get-NetTCPConnection -State Listen | Sort-Object LocalPort -Unique | ForEach-Object {
-    $proc = Get-Process -Id $_.OwningProcess
-    Info ("TCP {0,-6} pid {1,-6} {2,-22} {3}" -f $_.LocalPort, $_.OwningProcess, $proc.ProcessName, $proc.Path)
+# One line per port AND program, with every address it listens on: a second program on a port that another one also uses
+# (a backdoor bound to one interface) is not hidden.
+Get-NetTCPConnection -State Listen | Sort-Object LocalPort, OwningProcess | Group-Object LocalPort, OwningProcess | ForEach-Object {
+    $lc = $_.Group[0]; $proc = Get-Process -Id $lc.OwningProcess
+    Info ("TCP {0,-6} pid {1,-6} {2,-22} {3}  on {4}" -f $lc.LocalPort, $lc.OwningProcess, $proc.ProcessName, $proc.Path, ((@($_.Group | ForEach-Object { $_.LocalAddress }) | Select-Object -Unique) -join ', '))
 }
-Get-NetUDPEndpoint | Where-Object { $_.LocalAddress -in '0.0.0.0','::' } | Sort-Object LocalPort -Unique | Select-Object -First 25 | ForEach-Object {
-    $proc = Get-Process -Id $_.OwningProcess
-    Info ("UDP {0,-6} pid {1,-6} {2}" -f $_.LocalPort, $_.OwningProcess, $proc.ProcessName)
+Get-NetUDPEndpoint | Where-Object { $_.LocalAddress -in '0.0.0.0','::' } | Sort-Object LocalPort, OwningProcess | Group-Object LocalPort, OwningProcess | Select-Object -First 25 | ForEach-Object {
+    $lc = $_.Group[0]; $proc = Get-Process -Id $lc.OwningProcess
+    Info ("UDP {0,-6} pid {1,-6} {2}" -f $lc.LocalPort, $lc.OwningProcess, $proc.ProcessName)
 }
 foreach ($c in Get-NetTCPConnection -State Established | Where-Object { $_.RemoteAddress -notmatch '^(127\.|::1|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fe80)' }) {
     Check ("Outbound to {0}:{1} from {2}" -f $c.RemoteAddress, $c.RemotePort, (Get-Process -Id $c.OwningProcess).Path)
@@ -1642,7 +1766,17 @@ if (Get-Service DHCPServer) {
 
 # ---------------------------------------------------------------- done
 Section "DONE: $script:FlagCount [!] findings"
+if ($script:MaskedLines -and -not $ShowPasswordsInReport) {
+    Check "$($script:MaskedLines) line(s) above showed a password on screen; the saved report says <hidden> there. Write down now what a Forensics Question needs (or run again with -ShowPasswordsInReport)."
+}
 Info "Full report saved to: $reportPath"
 Info 'Next: fix what matches the README, re-check the score report after each change, and write down what you changed.'
 $script:Report | Out-File -FilePath $reportPath -Encoding UTF8
+# The report names accounts, backdoors and weak spots: only Administrators, SYSTEM and the account that ran the audit may read it.
+try {
+    $racl = New-Object Security.AccessControl.FileSecurity
+    $racl.SetAccessRuleProtection($true, $false)
+    foreach ($sidv in @('S-1-5-32-544', 'S-1-5-18', $me.User.Value) | Select-Object -Unique) { $racl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sidv), 'FullControl', 'Allow'))) }
+    [IO.File]::SetAccessControl($reportPath, $racl)
+} catch { Write-Host "Could not limit who can read the report ($($_.Exception.Message))" -ForegroundColor Yellow }
 Remove-Item $tmpInf -Force
