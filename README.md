@@ -2,7 +2,10 @@
 
 [![Windows script test](https://github.com/jyu6058-eng/cp-windows/actions/workflows/windows-script-test.yml/badge.svg)](https://github.com/jyu6058-eng/cp-windows/actions/workflows/windows-script-test.yml)
 
-The team's Windows scripts for CyberPatriot rounds:
+Windows scripts for **CyberPatriot practice images** and for learning:
+
+> **Practice only, never in a competition round.** These scripts were made with AI assistance. The CyberPatriot 19 Rules Book
+> does not allow such scripts in any round (3010.4.D).
 
 | Script | What it does |
 |---|---|
@@ -43,10 +46,10 @@ There are two versions. **START-HERE picks the right one for you:**
 For Users, the menu opens Notepad with a `README-users.txt` file on the Desktop. Paste the README's
 **Authorized Administrators** and **Authorized Users** lists into it, save, and close Notepad.
 
-## Order of a round
+## Order on a practice image
 
 1. Read the README. **Answer the Forensics Questions first.** Changes can destroy the evidence they ask about.
-2. When practicing, take a VM snapshot.
+2. Take a VM snapshot.
 3. **Audit** (read-only).
 4. **Users** dry run, then apply. Answer `n` whenever you are not sure, and check the README.
 5. **Harden** dry run, read it, then **Harden** apply.
@@ -85,7 +88,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows-10-11\Users.ps
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows-10-11\Harden.ps1 -DryRun
 ```
 
-Use `.\windows-server\` on a server. `-NoProfile` matters on competition images: it stops a planted PowerShell profile from running inside the script's window.
+Use `.\windows-server\` on a server. `-NoProfile` matters on practice images: it stops a planted PowerShell profile from running inside the script's window.
 
 ## Reports, backups and undo
 
@@ -106,4 +109,4 @@ Use `.\windows-server\` on a server. `-NoProfile` matters on competition images:
 
 ## Safety
 
-These scripts change security settings. Practice on a VM snapshot first, and only run them on computers you own or are allowed to administer, such as competition images.
+These scripts change security settings. Practice on a VM snapshot first, and only run them on computers you own or are allowed to administer, such as your own practice VMs. Never run them on an image of a competition round.
